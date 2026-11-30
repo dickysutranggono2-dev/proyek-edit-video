@@ -92,6 +92,11 @@ object ProjectOps {
 
     const val MIN_AUDIO_MS = 300L
     const val MAX_AUDIO_TRACKS = 8
+    const val MAX_OVERLAYS = 6
+
+    /** Overlay yang tampil bersamaan dibatasi agar HP tidak kewalahan saat memutar dan export. */
+    const val MAX_OVERLAY_LANES = 3
+    const val MIN_OVERLAY_MS = 300L
 
     /** Posisi awal klip ke-[index] di timeline (ms). */
     fun clipStartMs(p: Project, index: Int): Long = p.clips.take(index).sumOf { it.effectiveMs }
@@ -155,6 +160,23 @@ object ProjectOps {
         val laneEnds = mutableListOf<Long>()
         val result = HashMap<String, Int>()
         for (t in audio.sortedWith(compareBy({ it.startMs }, { it.id }))) {
+            var lane = laneEnds.indexOfFirst { it <= t.startMs }
+            if (lane < 0) {
+                laneEnds.add(t.endMs)
+                lane = laneEnds.lastIndex
+            } else {
+                laneEnds[lane] = t.endMs
+            }
+            result[t.id] = lane
+        }
+        return result to laneEnds.size
+    }
+
+    /** Seperti [assignLanes] tetapi untuk overlay: yang tidak tumpang tindih waktu berbagi satu baris. */
+    fun assignOverlayLanes(items: List<com.dik.videoedit.models.OverlayClip>): Pair<Map<String, Int>, Int> {
+        val laneEnds = mutableListOf<Long>()
+        val result = HashMap<String, Int>()
+        for (t in items.sortedWith(compareBy({ it.startMs }, { it.id }))) {
             var lane = laneEnds.indexOfFirst { it <= t.startMs }
             if (lane < 0) {
                 laneEnds.add(t.endMs)

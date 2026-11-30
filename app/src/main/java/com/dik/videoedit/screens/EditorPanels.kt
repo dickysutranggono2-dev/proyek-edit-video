@@ -1,6 +1,7 @@
 package com.dik.videoedit.screens
 
 import com.dik.videoedit.i18n.tr
+import com.dik.videoedit.videoeditor.ProjectOps
 import androidx.compose.foundation.BorderStroke
 import com.dik.videoedit.videoprocessing.LookLut
 import com.dik.videoedit.models.Looks
@@ -9,6 +10,7 @@ import com.dik.videoedit.models.FilterPreset
 import com.dik.videoedit.models.CaptionStyles
 import com.dik.videoedit.models.AdjustKey
 import com.dik.videoedit.models.Adjust
+import com.dik.videoedit.models.OverlayClip
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -587,4 +589,52 @@ internal fun CaptionPanel(vm: EditorViewModel, project: Project, positionMs: () 
             }
         }
     }
+}
+
+/** Pengaturan overlay terpilih: waktu mulai, lama tampil, transparansi, dan volume (video). */
+@Composable
+internal fun OverlayPanel(vm: EditorViewModel, project: Project, o: OverlayClip) {
+    val total = project.totalDurationMs
+    PanelTitle(tr("Overlay"), o.name)
+
+    val startMax = (total - o.durationMs).coerceAtLeast(0L).toFloat().coerceAtLeast(1f)
+    var start by remember(o.id, o.startMs, o.durationMs) { mutableFloatStateOf(o.startMs.toFloat().coerceAtMost(startMax)) }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(tr("Mulai di"), fontSize = 14.sp)
+        Text(formatTimeTenth(start.toLong()), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    }
+    Slider(
+        value = start, onValueChange = { start = it }, valueRange = 0f..startMax,
+        onValueChangeFinished = { vm.moveOverlay(o.id, start.toLong()) },
+    )
+
+    val durMax = minOf(o.maxDurationMs, (total - o.startMs).coerceAtLeast(ProjectOps.MIN_OVERLAY_MS))
+        .coerceAtLeast(ProjectOps.MIN_OVERLAY_MS + 1L).toFloat()
+    var dur by remember(o.id, o.durationMs, o.startMs) { mutableFloatStateOf(o.durationMs.toFloat().coerceIn(ProjectOps.MIN_OVERLAY_MS.toFloat(), durMax)) }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(tr("Lama tampil"), fontSize = 14.sp)
+        Text(formatTimeTenth(dur.toLong()), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    }
+    Slider(
+        value = dur, onValueChange = { dur = it }, valueRange = ProjectOps.MIN_OVERLAY_MS.toFloat()..durMax,
+        onValueChangeFinished = { vm.setOverlayDuration(o.id, dur.toLong()) },
+    )
+
+    var opacity by remember(o.id, o.opacity) { mutableFloatStateOf(o.opacity) }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(tr("Transparansi"), fontSize = 14.sp)
+        Text("${(opacity * 100).toInt()}%", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    }
+    Slider(
+        value = opacity, onValueChange = { opacity = it }, valueRange = 0.05f..1f,
+        onValueChangeFinished = { vm.setOverlayOpacity(o.id, opacity) },
+    )
+
+    if (!o.isImage) VolumeSlider(tr("Volume"), o.volume, key = o.id) { vm.setOverlayVolume(o.id, it) }
+
+    Spacer(Modifier.height(4.dp))
+    Text(
+        tr("Geser overlay di video untuk memindah posisi, cubit dua jari untuk mengubah ukuran."),
+        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }

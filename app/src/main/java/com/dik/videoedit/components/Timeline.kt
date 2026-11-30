@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -68,6 +69,7 @@ import androidx.compose.ui.unit.sp
 import com.dik.videoedit.models.AudioTrack
 import com.dik.videoedit.models.Clip
 import com.dik.videoedit.models.Focus
+import com.dik.videoedit.models.OverlayClip
 import com.dik.videoedit.models.Project
 import com.dik.videoedit.ui.theme.PurpleTrack
 import com.dik.videoedit.ui.theme.TealTrack
@@ -90,6 +92,7 @@ import kotlin.math.roundToInt
 data class TrimPreview(val uri: String, val sourceMs: Long)
 
 private class ClipDrag(val index: Int, val startMs: Long, val endMs: Long)
+private class OverlayDrag(val id: String, val startMs: Long, val durationMs: Long)
 private class AudioDrag(val id: String, val startMs: Long, val trimStartMs: Long, val trimEndMs: Long)
 
 /** Posisi & ukuran sebuah blok di timeline, dibaca oleh [TimelineLayout] lewat parent data. */
@@ -124,6 +127,7 @@ fun Timeline(
     focus: Focus,
     selectedClip: Int,
     selectedAudio: String?,
+    selectedOverlay: String?,
     positionMs: () -> Long,
     onScrubStart: () -> Unit,
     onSeek: (Long) -> Unit,
@@ -135,6 +139,9 @@ fun Timeline(
     onTrimPreview: (TrimPreview?) -> Unit,
     onMoveAudio: (id: String, startMs: Long) -> Unit,
     onTrimAudio: (id: String, startMs: Long, trimStartMs: Long, trimEndMs: Long) -> Unit,
+    onSelectOverlay: (String) -> Unit,
+    onMoveOverlay: (id: String, startMs: Long) -> Unit,
+    onResizeOverlay: (id: String, durationMs: Long) -> Unit,
     onAddClip: () -> Unit,
     onAddAudio: () -> Unit,
 ) {
@@ -165,6 +172,11 @@ fun Timeline(
     val laneOf = lanes.first
     val laneCount = lanes.second
 
+    val overlayLanes = remember(project.overlays) { ProjectOps.assignOverlayLanes(project.overlays) }
+    val overlayLaneOf = overlayLanes.first
+    val overlayLaneCount = overlayLanes.second
+    var overlayDrag by remember { mutableStateOf<OverlayDrag?>(null) }
+
     var clipDrag by remember { mutableStateOf<ClipDrag?>(null) }
     var audioDrag by remember { mutableStateOf<AudioDrag?>(null) }
 
@@ -172,12 +184,13 @@ fun Timeline(
     val audioRowH = with(density) { 40.dp.roundToPx() }
     val addRowH = with(density) { 30.dp.roundToPx() }
     val gapPx = with(density) { 5.dp.roundToPx() }
-    // Baris 0 = video, 1..laneCount = audio, laneCount+1 = tombol "Tambah audio".
-    val rowHeights = remember(laneCount, videoRowH, audioRowH, addRowH) {
-        IntArray(laneCount + 2) { i ->
+    // Baris 0 = video, 1..laneCount = audio, lalu baris overlay, terakhir tombol "Tambah audio".
+    val addRow = laneCount + overlayLaneCount + 1
+    val rowHeights = remember(laneCount, overlayLaneCount, videoRowH, audioRowH, addRowH) {
+        IntArray(addRow + 1) { i ->
             when {
                 i == 0 -> videoRowH
-                i <= laneCount -> audioRowH
+                i <= laneCount + overlayLaneCount -> audioRowH
                 else -> addRowH
             }
         }
@@ -240,6 +253,15 @@ fun Timeline(
         } else if (d.startMs != a.startMs) {
             onMoveAudio(a.id, d.startMs)
         }
+    }
+
+    fun endOverlayDrag(o: OverlayClip) {
+        val d = overlayDrag
+        overlayDrag = null
+        latestScrubEnd()
+        if (d == null || d.id != o.id) return
+        if (d.durationMs != o.durationMs) onResizeOverlay(o.id, d.durationMs)
+        else if (d.startMs != o.startMs) onMoveOverlay(o.id, d.startMs)
     }
 
     // ---- tampilan ---------------------------------------------------------------------------
@@ -350,7 +372,44 @@ fun Timeline(
                             )
                         }
                     }
-                    AddAudioBar(Modifier.timelineBlock(0L, totalMs, laneCount + 1), onAddAudio)
+                    project.overlays.forEach { o ->
+                        key(o.id) {
+                            val drag = overlayDrag?.takeIf { it.id == o.id }
+                            val start = drag?.startMs ?: o.startMs
+                            val dur = drag?.durationMs ?: o.durationMs
+                            OverlayBlock(
+                                modifier = Modifier.timelineBlock(start, dur.coerceAtLeast(1L), laneCount + 1 + (overlayLaneOf[o.id] ?: 0)),
+                                item = o,
+                                selected = focus == Focus.OVERLAY && selectedOverlay == o.id,
+                                onClick = { onSelectOverlay(o.id) },
+                                onMoveStart = {
+                                    onSelectOverlay(o.id)
+                                    latestScrubStart()
+                                    overlayDrag = OverlayDrag(o.id, o.startMs, o.durationMs)
+                                },
+                                onMove = { acc ->
+                                    overlayDrag = OverlayDrag(
+                                        o.id,
+                                        (o.startMs + (acc / pxPerMs).toLong()).coerceIn(0L, (totalMs - o.durationMs).coerceAtLeast(0L)),
+                                        o.durationMs,
+                                    )
+                                },
+                                onMoveEnd = { endOverlayDrag(o) },
+                                onResizeDrag = { acc ->
+                                    if (overlayDrag == null) {
+                                        latestScrubStart()
+                                        overlayDrag = OverlayDrag(o.id, o.startMs, o.durationMs)
+                                    }
+                                    val room = (totalMs - o.startMs).coerceAtLeast(ProjectOps.MIN_OVERLAY_MS)
+                                    val nd = (o.durationMs + (acc / pxPerMs).toLong())
+                                        .coerceIn(ProjectOps.MIN_OVERLAY_MS, minOf(o.maxDurationMs, room).coerceAtLeast(ProjectOps.MIN_OVERLAY_MS))
+                                    overlayDrag = OverlayDrag(o.id, o.startMs, nd)
+                                },
+                                onResizeEnd = { endOverlayDrag(o) },
+                            )
+                        }
+                    }
+                    AddAudioBar(Modifier.timelineBlock(0L, totalMs, addRow), onAddAudio)
                 }
             }
         }
@@ -716,6 +775,62 @@ private fun AudioBlock(
         }
     }
 }
+
+/** Blok overlay (video/foto di atas video utama): geser untuk memindah, tarik handle kanan untuk durasi. */
+@Composable
+private fun OverlayBlock(
+    modifier: Modifier,
+    item: OverlayClip,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onMoveStart: () -> Unit,
+    onMove: (accPx: Float) -> Unit,
+    onMoveEnd: () -> Unit,
+    onResizeDrag: (accPx: Float) -> Unit,
+    onResizeEnd: () -> Unit,
+) {
+    val shape = RoundedCornerShape(6.dp)
+    val latestMoveStart by rememberUpdatedState(onMoveStart)
+    val latestMove by rememberUpdatedState(onMove)
+    val latestMoveEnd by rememberUpdatedState(onMoveEnd)
+    Box(
+        modifier
+            .clip(shape)
+            .background(OverlayOrange)
+            .clickable(onClick = onClick)
+            .pointerInput(Unit) {
+                var acc = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        acc = 0f
+                        latestMoveStart()
+                    },
+                    onDragEnd = { latestMoveEnd() },
+                    onDragCancel = { latestMoveEnd() },
+                    onHorizontalDrag = { change, dx ->
+                        change.consume()
+                        acc += dx
+                        latestMove(acc)
+                    },
+                )
+            },
+    ) {
+        Row(
+            Modifier.align(Alignment.CenterStart).padding(start = 6.dp, end = if (selected) 20.dp else 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.Layers, null, tint = Color.White, modifier = Modifier.size(12.dp))
+            Spacer(Modifier.width(3.dp))
+            Text(item.name, color = Color.White, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (selected) {
+            Box(Modifier.matchParentSize().border(2.dp, TrimRed, shape))
+            TrimHandle(left = false, onStart = {}, onDrag = onResizeDrag, onEnd = onResizeEnd)
+        }
+    }
+}
+
+private val OverlayOrange = Color(0xFFEF8A00)
 
 @Composable
 private fun AddAudioBar(modifier: Modifier, onClick: () -> Unit) {

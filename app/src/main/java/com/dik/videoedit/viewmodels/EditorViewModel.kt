@@ -20,6 +20,7 @@ import com.dik.videoedit.storage.Srt
 import com.dik.videoedit.videoprocessing.AutoCaption
 import com.dik.videoedit.videoprocessing.WhisperModel
 import com.dik.videoedit.models.Focus
+import com.dik.videoedit.models.OverlayClip
 import com.dik.videoedit.models.Project
 import com.dik.videoedit.models.SpeedRamp
 import com.dik.videoedit.models.TextItem
@@ -46,6 +47,7 @@ class EditorViewModel(private val c: AppContainer, private val projectId: String
         val selected: Int = 0,
         val focus: Focus = Focus.NONE,
         val selectedAudio: String? = null,
+        val selectedOverlay: String? = null,
         /** Posisi (ms di timeline) yang harus dilompati preview setelah proyek diperbarui; null = tidak ada. */
         val pendingSeekMs: Long? = null,
         val canUndo: Boolean = false,
@@ -178,10 +180,11 @@ class EditorViewModel(private val c: AppContainer, private val projectId: String
         }
         val readable = withContext(Dispatchers.IO) { p.clips.filter { Importer.canRead(c.context, it.uri) } }
         val readableAudio = withContext(Dispatchers.IO) { p.audio.filter { Importer.canRead(c.context, it.uri) } }
+        val readableOverlays = withContext(Dispatchers.IO) { p.overlays.filter { Importer.canRead(c.context, it.uri) } }
         var fixed = p
-        if (readable.size != p.clips.size || readableAudio.size != p.audio.size) {
-            fixed = p.copy(clips = readable, audio = readableAudio)
-            val lost = (p.clips.size - readable.size) + (p.audio.size - readableAudio.size)
+        if (readable.size != p.clips.size || readableAudio.size != p.audio.size || readableOverlays.size != p.overlays.size) {
+            fixed = p.copy(clips = readable, audio = readableAudio, overlays = readableOverlays)
+            val lost = (p.clips.size - readable.size) + (p.audio.size - readableAudio.size) + (p.overlays.size - readableOverlays.size)
             messages.tryEmit("$lost file sumber (video/audio) tidak dapat dibaca dan dilepas dari proyek.")
         }
         // Proyek yang punya klip tapi semuanya tak terbaca dianggap gagal dibuka; proyek kosong (semua klip
@@ -212,11 +215,13 @@ class EditorViewModel(private val c: AppContainer, private val projectId: String
     private fun apply(p: Project, selected: Int? = null, seekMs: Long? = null) {
         _state.update {
             val audioOk = it.selectedAudio != null && p.audio.any { a -> a.id == it.selectedAudio }
+            val overlayOk = it.selectedOverlay != null && p.overlays.any { o -> o.id == it.selectedOverlay }
             it.copy(
                 project = p,
                 selected = (selected ?: it.selected).coerceIn(0, (p.clips.size - 1).coerceAtLeast(0)),
-                focus = if ((it.focus == Focus.AUDIO && !audioOk) || (it.focus == Focus.CLIP && p.clips.isEmpty())) Focus.NONE else it.focus,
+                focus = if ((it.focus == Focus.AUDIO && !audioOk) || (it.focus == Focus.OVERLAY && !overlayOk) || (it.focus == Focus.CLIP && p.clips.isEmpty())) Focus.NONE else it.focus,
                 selectedAudio = if (audioOk) it.selectedAudio else null,
+                selectedOverlay = if (overlayOk) it.selectedOverlay else null,
                 pendingSeekMs = seekMs ?: it.pendingSeekMs,
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = redoStack.isNotEmpty(),
@@ -250,16 +255,20 @@ class EditorViewModel(private val c: AppContainer, private val projectId: String
     fun focusClip(index: Int) {
         _state.update {
             val last = (it.project?.clips?.lastIndex ?: 0).coerceAtLeast(0)
-            it.copy(selected = index.coerceIn(0, last), focus = Focus.CLIP, selectedAudio = null)
+            it.copy(selected = index.coerceIn(0, last), focus = Focus.CLIP, selectedAudio = null, selectedOverlay = null)
         }
     }
 
     fun focusAudio(id: String) {
-        _state.update { it.copy(focus = Focus.AUDIO, selectedAudio = id) }
+        _state.update { it.copy(focus = Focus.AUDIO, selectedAudio = id, selectedOverlay = null) }
+    }
+
+    fun focusOverlay(id: String) {
+        _state.update { it.copy(focus = Focus.OVERLAY, selectedOverlay = id, selectedAudio = null) }
     }
 
     fun clearFocus() {
-        _state.update { it.copy(focus = Focus.NONE, selectedAudio = null) }
+        _state.update { it.copy(focus = Focus.NONE, selectedAudio = null, selectedOverlay = null) }
     }
 
     fun consumeSeek() {
@@ -477,6 +486,89 @@ class EditorViewModel(private val c: AppContainer, private val projectId: String
         commit { p -> p.copy(audio = p.audio + copy) }
         focusAudio(copy.id)
     }
+
+    // ---- overlay (video/foto di atas video utama) --------------------------------------------------
+
+    /** Menambah overlay dari galeri, dimulai di posisi playhead [atMs]. */
+    fun addOverlays(uris: List<Uri>, atMs: Long) {
+        val first = _state.value.project ?: return
+        if (first.clips.isEmpty()) {
+            messages.tryEmit(tr("Tambahkan video utama dulu sebelum overlay."))
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(busy = true) }
+            val result = Importer.importVideos(c.context, uris)
+            _state.update { it.copy(busy = false) }
+            if (result.failed > 0) messages.tryEmit(Importer.failedMessage(result.failed))
+            val cur = _state.value.project ?: return@launch
+            val total = cur.totalDurationMs
+            val added = ArrayList<OverlayClip>()
+            for (clip in result.clips) {
+                if (cur.overlays.size + added.size >= ProjectOps.MAX_OVERLAYS) {
+                    messages.tryEmit("${tr("Maksimal")} ${ProjectOps.MAX_OVERLAYS} overlay.")
+                    break
+                }
+                val start = atMs.coerceIn(0L, (total - ProjectOps.MIN_OVERLAY_MS).coerceAtLeast(0L))
+                val want = if (clip.isImage) 3000L else clip.sourceDurationMs
+                val dur = want.coerceAtMost((total - start).coerceAtLeast(ProjectOps.MIN_OVERLAY_MS))
+                val hasAudio = !clip.isImage &&
+                    withContext(Dispatchers.IO) { VideoProbe.hasAudio(c.context, Uri.parse(clip.uri)) }
+                val ov = OverlayClip(
+                    hasAudio = hasAudio,
+                    uri = clip.uri, name = clip.name, isImage = clip.isImage,
+                    sourceDurationMs = if (clip.isImage) 600_000L else clip.sourceDurationMs,
+                    width = clip.width, height = clip.height, startMs = start, durationMs = dur,
+                )
+                if (ProjectOps.assignOverlayLanes(cur.overlays + added + ov).second > ProjectOps.MAX_OVERLAY_LANES) {
+                    messages.tryEmit(tr("Maksimal 3 overlay tampil bersamaan."))
+                    continue
+                }
+                added += ov
+            }
+            if (added.isNotEmpty()) {
+                commit { p -> p.copy(overlays = p.overlays + added) }
+                focusOverlay(added.last().id)
+            }
+        }
+    }
+
+    private fun changeOverlay(id: String, timing: Boolean = false, change: (OverlayClip) -> OverlayClip) {
+        val cur = _state.value.project ?: return
+        val old = cur.overlays.firstOrNull { it.id == id } ?: return
+        val new = change(old)
+        if (new == old) return
+        val list = cur.overlays.map { if (it.id == id) new else it }
+        if (timing && ProjectOps.assignOverlayLanes(list).second > ProjectOps.MAX_OVERLAY_LANES) {
+            messages.tryEmit(tr("Maksimal 3 overlay tampil bersamaan."))
+            return
+        }
+        commit { p -> p.copy(overlays = list) }
+    }
+
+    /** Geser overlay di timeline: waktu mulai baru. */
+    fun moveOverlay(id: String, startMs: Long) = changeOverlay(id, timing = true) { o ->
+        val total = _state.value.project?.totalDurationMs ?: 0L
+        o.copy(startMs = startMs.coerceIn(0L, (total - o.durationMs).coerceAtLeast(0L)))
+    }
+
+    /** Ubah lama tampil overlay (dibatasi sumber video dan akhir timeline). */
+    fun setOverlayDuration(id: String, durationMs: Long) = changeOverlay(id, timing = true) { o ->
+        val total = _state.value.project?.totalDurationMs ?: 0L
+        val room = (total - o.startMs).coerceAtLeast(ProjectOps.MIN_OVERLAY_MS)
+        o.copy(durationMs = durationMs.coerceIn(ProjectOps.MIN_OVERLAY_MS, minOf(o.maxDurationMs, room).coerceAtLeast(ProjectOps.MIN_OVERLAY_MS)))
+    }
+
+    /** Posisi bebas hasil geser dan ukuran hasil cubit di video. */
+    fun transformOverlay(id: String, x: Float, y: Float, scale: Float) = changeOverlay(id) {
+        it.copy(posX = x.coerceIn(-1f, 1f), posY = y.coerceIn(-1f, 1f), scale = scale.coerceIn(0.1f, 1.5f))
+    }
+
+    fun setOverlayOpacity(id: String, v: Float) = changeOverlay(id) { it.copy(opacity = v.coerceIn(0.05f, 1f)) }
+
+    fun setOverlayVolume(id: String, v: Float) = changeOverlay(id) { it.copy(volume = v.coerceIn(0f, 1f)) }
+
+    fun removeOverlay(id: String) = commit { p -> p.copy(overlays = p.overlays.filterNot { it.id == id }) }
 
     fun addText(item: TextItem) = commit { it.copy(texts = it.texts + item) }
 

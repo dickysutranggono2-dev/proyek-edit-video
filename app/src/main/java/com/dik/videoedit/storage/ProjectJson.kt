@@ -8,6 +8,7 @@ import com.dik.videoedit.models.Adjust
 import com.dik.videoedit.models.AdjustKey
 import com.dik.videoedit.models.FilterType
 import com.dik.videoedit.models.AudioTrack
+import com.dik.videoedit.models.OverlayClip
 import com.dik.videoedit.models.Project
 import com.dik.videoedit.models.TextItem
 import com.dik.videoedit.models.TextPosition
@@ -73,6 +74,27 @@ object ProjectJson {
                     put("fadeOutMs", a.fadeOutMs)
                     put("speed", a.speed.toDouble())
                     put("extracted", a.extracted)
+                })
+            }
+        })
+        put("overlays", JSONArray().apply {
+            p.overlays.forEach { o ->
+                put(JSONObject().apply {
+                    put("id", o.id)
+                    put("uri", o.uri)
+                    put("name", o.name)
+                    put("image", o.isImage)
+                    put("sourceDurationMs", o.sourceDurationMs)
+                    put("width", o.width)
+                    put("height", o.height)
+                    put("startMs", o.startMs)
+                    put("durationMs", o.durationMs)
+                    put("posX", o.posX.toDouble())
+                    put("posY", o.posY.toDouble())
+                    put("scale", o.scale.toDouble())
+                    put("opacity", o.opacity.toDouble())
+                    put("volume", o.volume.toDouble())
+                    put("hasAudio", o.hasAudio)
                 })
             }
         })
@@ -144,6 +166,27 @@ object ProjectJson {
                 bg = if (t.has("bg")) t.getInt("bg") else null,
             )
         }
+        val overlaysJson = o.optJSONArray("overlays") ?: JSONArray()
+        val overlays = (0 until overlaysJson.length()).map { i ->
+            val v = overlaysJson.getJSONObject(i)
+            OverlayClip(
+                id = v.getString("id"),
+                uri = v.getString("uri"),
+                name = v.optString("name", "overlay"),
+                isImage = v.optBoolean("image", false),
+                sourceDurationMs = v.getLong("sourceDurationMs"),
+                width = v.optInt("width", 1),
+                height = v.optInt("height", 1),
+                startMs = v.optLong("startMs", 0L).coerceAtLeast(0L),
+                durationMs = v.getLong("durationMs").coerceAtLeast(100L),
+                posX = v.optDouble("posX", 0.45).toFloat().coerceIn(-1f, 1f),
+                posY = v.optDouble("posY", 0.55).toFloat().coerceIn(-1f, 1f),
+                scale = v.optDouble("scale", 0.42).toFloat().coerceIn(0.1f, 1.5f),
+                opacity = v.optDouble("opacity", 1.0).toFloat().coerceIn(0f, 1f),
+                volume = v.optDouble("volume", 1.0).toFloat().coerceIn(0f, 1f),
+                hasAudio = v.optBoolean("hasAudio", false),
+            )
+        }
         val audioJson = o.optJSONArray("audio") ?: JSONArray()
         val audio = (0 until audioJson.length()).map { i ->
             val a = audioJson.getJSONObject(i)
@@ -196,6 +239,7 @@ object ProjectJson {
             transition = o.optString("transition").toEnum(TransitionType.CUT),
             animation = o.optString("animation").toEnum(AnimationType.NONE),
             noiseReduction = o.optBoolean("noiseReduction", false),
+            overlays = overlays,
         )
     }.getOrNull()
 }

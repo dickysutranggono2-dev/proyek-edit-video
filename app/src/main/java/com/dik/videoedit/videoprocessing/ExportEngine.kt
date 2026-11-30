@@ -18,6 +18,11 @@ import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.ChannelMixingAudioProcessor
 import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.audio.SonicAudioProcessor
+import androidx.media3.common.util.Size
+import androidx.media3.effect.VideoCompositorSettings
+import com.dik.videoedit.models.OverlayClip
+import com.dik.videoedit.videoeditor.ProjectOps
+import java.io.File
 import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.OverlayEffect
@@ -110,18 +115,36 @@ class ExportEngine(private val context: Context) {
 
     private fun buildComposition(p: Project, o: ExportOptions, w: Int, h: Int, fps: Int): Composition {
         val last = p.clips.lastIndex
-        val items = p.clips.mapIndexed { i, clip -> editedItem(p, clip, i, last) }
-        val sequences = mutableListOf(EditedMediaItemSequence.Builder(items).build())
+        val totalMs = p.totalDurationMs
+        val lanes = overlayLanes(p, totalMs)
+        val overlayMode = lanes.isNotEmpty()
+        val items = p.clips.mapIndexed { i, clip -> editedItem(p, clip, i, last, if (overlayMode) w to h else null) }
+        val mainSequence = EditedMediaItemSequence.Builder(items).build()
+
+        // Mode overlay: Media3 menggambar sequence pertama (utama) PALING ATAS, jadi lapisan overlay ditaruh
+        // lebih dulu dan video utama paling belakang. Lapisan overlay selalu sepanjang video penuh
+        // (jeda diisi gambar hitam kecil yang disembunyikan lewat transparansi 0).
+        val sequences = mutableListOf<EditedMediaItemSequence>()
+        lanes.forEach { sequences += laneSequence(it, w, h, totalMs) }
+        sequences += mainSequence
 
         // Setiap klip audio = satu sequence audio sendiri. Posisi awal di timeline dibuat dengan gap
         // (jeda senyap) di depan klip, lalu Transformer mencampur semua sequence jadi satu audio.
-        val totalMs = p.totalDurationMs
         p.audio.sortedBy { it.startMs }.forEach { a ->
             audioSequence(a, totalMs, p.noiseReduction)?.let { sequences += it }
         }
+        // Suara video overlay: sequence audio sendiri (video di lapisannya dibisukan).
+        lanes.flatten().filter { !it.isImage && it.hasAudio && it.volume > 0.01f }.forEach { ov ->
+            val track = AudioTrack(
+                uri = ov.uri, name = ov.name, sourceDurationMs = ov.sourceDurationMs,
+                startMs = ov.startMs, trimStartMs = 0L,
+                trimEndMs = min(ov.durationMs, ov.sourceDurationMs), volume = ov.volume,
+            )
+            audioSequence(track, totalMs, p.noiseReduction)?.let { sequences += it }
+        }
 
         val videoEffects = mutableListOf<Effect>()
-        videoEffects += EffectsFactory.styleEffects(p)
+        if (!overlayMode) videoEffects += EffectsFactory.styleEffects(p)
         videoEffects += Presentation.createForWidthAndHeight(w, h, Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP)
         videoEffects += EffectsFactory.postEffects(p, min(w, h))
 
@@ -133,7 +156,9 @@ class ExportEngine(private val context: Context) {
 
         if (fps < ExportPlan.sourceFps(p)) videoEffects += FrameDropEffect.createDefaultFrameDropEffect(fps.toFloat())
 
-        return Composition.Builder(sequences)
+        val builder = Composition.Builder(sequences)
+        if (overlayMode) builder.setVideoCompositorSettings(OverlayCompositorSettings(lanes, w, h))
+        return builder
             .setEffects(Effects(emptyList(), videoEffects))
             // Video tanpa trek audio tetap diberi audio senyap agar sambungan klip & musik konsisten.
             .experimentalSetForceAudioTrack(true)
@@ -152,11 +177,17 @@ class ExportEngine(private val context: Context) {
         )
     }
 
-    private fun editedItem(p: Project, clip: Clip, index: Int, last: Int): EditedMediaItem {
+    /** Gaya + ukuran akhir untuk klip utama saat ada overlay (digambar sebelum ditumpuk dengan overlay). */
+    private fun fitEffects(p: Project, fit: Pair<Int, Int>?): List<Effect> =
+        if (fit == null) emptyList() else EffectsFactory.styleEffects(p) +
+            Presentation.createForWidthAndHeight(fit.first, fit.second, Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP)
+
+    private fun editedItem(p: Project, clip: Clip, index: Int, last: Int, fit: Pair<Int, Int>? = null): EditedMediaItem {
         if (clip.isImage) {
             // Foto: durasi diberikan langsung, tanpa audio dan tanpa pengaturan kecepatan.
             val video = mutableListOf<Effect>()
             transitionEffect(p, clip, index, last)?.let { video += it }
+            video += fitEffects(p, fit)
             return EditedMediaItem.Builder(MediaItem.fromUri(clip.uri))
                 .setDurationUs(clip.trimmedMs * 1000)
                 .setFrameRate(30)
@@ -182,7 +213,94 @@ class ExportEngine(private val context: Context) {
         volumeProcessor(clip.volume)?.let { audio += it }
 
         transitionEffect(p, clip, index, last)?.let { video += it }
+        video += fitEffects(p, fit)
         return EditedMediaItem.Builder(media).setEffects(Effects(audio, video)).build()
+    }
+
+    // ---- overlay -----------------------------------------------------------------------------------
+
+    /** Overlay yang dipotong sampai akhir video, dibagi ke lapisan (yang tidak tumpang tindih berbagi satu lapisan). */
+    private fun overlayLanes(p: Project, totalMs: Long): List<List<OverlayClip>> {
+        val clamped = p.overlays
+            .filter { it.startMs < totalMs - 50L }
+            .map { if (it.endMs > totalMs) it.copy(durationMs = totalMs - it.startMs) else it }
+            .filter { it.durationMs >= 100L }
+        if (clamped.isEmpty()) return emptyList()
+        val (laneOf, count) = ProjectOps.assignOverlayLanes(clamped)
+        return (0 until minOf(count, ProjectOps.MAX_OVERLAY_LANES)).map { lane ->
+            clamped.filter { laneOf[it.id] == lane }.sortedBy { it.startMs }
+        }.filter { it.isNotEmpty() }
+    }
+
+    private fun laneSequence(items: List<OverlayClip>, w: Int, h: Int, totalMs: Long): EditedMediaItemSequence {
+        val seq = ArrayList<EditedMediaItem>()
+        var cursor = 0L
+        for (ov in items) {
+            if (ov.startMs - cursor > 20L) seq += gapItem(ov.startMs - cursor)
+            seq += overlayItem(ov, w, h)
+            cursor = ov.endMs
+        }
+        if (totalMs - cursor > 20L) seq += gapItem(totalMs - cursor)
+        return EditedMediaItemSequence.Builder(seq).build()
+    }
+
+    /** Gambar hitam kecil sebagai pengisi waktu kosong di lapisan overlay (tidak terlihat: transparansi 0). */
+    private fun gapItem(durationMs: Long): EditedMediaItem {
+        val file = File(context.cacheDir, "overlay_gap.png")
+        if (!file.exists() || file.length() == 0L) {
+            val bmp = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF000000.toInt()) }
+            file.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        return EditedMediaItem.Builder(MediaItem.fromUri(android.net.Uri.fromFile(file)))
+            .setDurationUs(durationMs * 1000)
+            .setFrameRate(30)
+            .build()
+    }
+
+    private fun overlayItem(ov: OverlayClip, w: Int, h: Int): EditedMediaItem {
+        // Ukuran piksel overlay di hasil akhir: lebar = scale x lebar frame, tinggi mengikuti rasio sumber.
+        val ow = ((w * ov.scale).roundToInt().coerceAtLeast(16)) and 1.inv()
+        val oh = ((ow / ov.aspect).roundToInt().coerceAtLeast(16)) and 1.inv()
+        val fx = Effects(emptyList(), listOf(Presentation.createForWidthAndHeight(ow, oh, Presentation.LAYOUT_STRETCH_TO_FIT)))
+        if (ov.isImage) {
+            return EditedMediaItem.Builder(MediaItem.fromUri(ov.uri))
+                .setDurationUs(ov.durationMs * 1000)
+                .setFrameRate(30)
+                .setEffects(fx)
+                .build()
+        }
+        val clipping = MediaItem.ClippingConfiguration.Builder().apply {
+            if (ov.durationMs < ov.sourceDurationMs - 50) setEndPositionMs(ov.durationMs)
+        }.build()
+        val media = MediaItem.Builder().setUri(ov.uri).setClippingConfiguration(clipping).build()
+        return EditedMediaItem.Builder(media)
+            .setRemoveAudio(true)
+            .setEffects(fx)
+            .build()
+    }
+
+    /**
+     * Mengatur cara lapisan overlay ditumpuk: ukuran hasil tetap (w x h), posisi pusat dan transparansi tiap
+     * overlay menurut waktunya. Di luar waktu tampil, lapisan dibuat transparan penuh.
+     */
+    private class OverlayCompositorSettings(
+        private val lanes: List<List<OverlayClip>>,
+        private val w: Int,
+        private val h: Int,
+    ) : VideoCompositorSettings {
+        override fun getOutputSize(inputSizes: List<Size>): Size = Size(w, h)
+
+        override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): OverlaySettings {
+            val lane = lanes.getOrNull(inputId) ?: return OverlaySettings.Builder().build()
+            val ms = presentationTimeUs / 1000L
+            val ov = lane.firstOrNull { ms >= it.startMs - 25L && ms < it.endMs - 5L }
+            val b = OverlaySettings.Builder().setOverlayFrameAnchor(0f, 0f)
+            return if (ov == null) {
+                b.setAlphaScale(0f).build()
+            } else {
+                b.setBackgroundFrameAnchor(ov.posX, ov.posY).setAlphaScale(ov.opacity).build()
+            }
+        }
     }
 
     /**

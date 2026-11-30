@@ -146,7 +146,7 @@ enum class TransitionType(val label: String, val premium: Boolean) {
 }
 
 /** Fokus seleksi di timeline: tidak ada, sebuah klip video, atau sebuah klip audio. */
-enum class Focus { NONE, CLIP, AUDIO }
+enum class Focus { NONE, CLIP, AUDIO, OVERLAY }
 
 /**
  * Satu klip audio di track audio (musik dari penyimpanan, atau audio hasil ekstrak dari video).
@@ -186,6 +186,38 @@ data class AudioTrack(
     }
 }
 
+/**
+ * Overlay (picture-in-picture): video atau foto yang tampil di atas video utama pada [startMs]..[endMs]
+ * di timeline. Posisi = pusat overlay (koordinat NDC -1..1, Y ke atas), [scale] = lebar overlay relatif
+ * terhadap lebar frame hasil. Video overlay diputar dari awal sumbernya selama [durationMs].
+ */
+data class OverlayClip(
+    val id: String = UUID.randomUUID().toString(),
+    val uri: String,
+    val name: String,
+    val isImage: Boolean,
+    val sourceDurationMs: Long,
+    val width: Int,
+    val height: Int,
+    val startMs: Long = 0L,
+    val durationMs: Long,
+    val posX: Float = 0.45f,
+    val posY: Float = 0.55f,
+    val scale: Float = 0.42f,
+    val opacity: Float = 1f,
+    val volume: Float = 1f,
+    /** Video overlay punya trek suara. */
+    val hasAudio: Boolean = false,
+) {
+    val endMs: Long get() = startMs + durationMs
+
+    /** Lebar / tinggi tampilan. */
+    val aspect: Float get() = if (height > 0 && width > 0) width.toFloat() / height else 1f
+
+    /** Foto bisa dibuat selama apa pun; video paling lama sepanjang sumbernya. */
+    val maxDurationMs: Long get() = if (isImage) 600_000L else sourceDurationMs
+}
+
 data class Project(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
@@ -207,6 +239,7 @@ data class Project(
     val look: String = "",
     val lookStrength: Float = 1f,
     val adjust: Adjust = Adjust(),
+    val overlays: List<OverlayClip> = emptyList(),
 ) {
     val totalDurationMs: Long get() = clips.sumOf { it.effectiveMs }
 

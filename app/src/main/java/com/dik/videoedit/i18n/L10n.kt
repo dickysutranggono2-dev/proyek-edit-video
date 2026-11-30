@@ -573,7 +573,19 @@ Memuat model… | Loading model… | Memuatkan model… | Cargando modelo… | C
 Gagal mengunduh model. | Failed to download the model. | Gagal memuat turun model. | No se pudo descargar el modelo. | Falha ao baixar o modelo. | Échec du téléchargement du modèle. | Modell konnte nicht geladen werden. | モデルをダウンロードできませんでした。 | 모델을 다운로드하지 못했습니다. | Не удалось скачать модель.
 """
 
-    private val TABLE: String = T0 + T1 + T2 + T3 + T4 + T5 + T6 + T7 + T8 + T9
+    private const val T10 = """
+Overlay | Overlay | Tindihan | Superposición | Sobreposição | Incrustation | Overlay | オーバーレイ | 오버레이 | Наложение
+Atur | Adjust | Laras | Ajustar | Ajustar | Régler | Anpassen | 調整 | 조정 | Настроить
+Mulai di | Starts at | Mula pada | Empieza en | Começa em | Début à | Beginnt bei | 開始位置 | 시작 위치 | Начало
+Lama tampil | Duration | Tempoh paparan | Duración | Duração | Durée d'affichage | Anzeigedauer | 表示時間 | 표시 시간 | Длительность
+Transparansi | Opacity | Ketelusan | Opacidad | Opacidade | Opacité | Deckkraft | 不透明度 | 불투명도 | Непрозрачность
+Geser overlay di video untuk memindah posisi, cubit dua jari untuk mengubah ukuran. | Drag the overlay on the video to move it, pinch with two fingers to resize. | Seret tindihan pada video untuk mengalihkannya, cubit dua jari untuk menukar saiz. | Arrastra la superposición en el vídeo para moverla y pellizca con dos dedos para cambiar el tamaño. | Arraste a sobreposição no vídeo para movê-la e pince com dois dedos para redimensionar. | Faites glisser l'incrustation sur la vidéo pour la déplacer, pincez avec deux doigts pour la redimensionner. | Ziehe das Overlay im Video, um es zu verschieben, und zoome mit zwei Fingern, um die Größe zu ändern. | 動画上でオーバーレイをドラッグして移動し、2本指でピンチしてサイズを変更します。 | 영상에서 오버레이를 드래그해 옮기고, 두 손가락으로 모으거나 벌려 크기를 조절하세요. | Перетащите наложение на видео, чтобы переместить, и сведите два пальца, чтобы изменить размер.
+Geser overlay di video untuk memindah, cubit dua jari untuk ukuran. Geser di timeline untuk waktunya. | Drag the overlay on the video to move it, pinch to resize. Drag on the timeline to change its timing. | Seret tindihan pada video untuk mengalih, cubit untuk saiz. Seret pada garis masa untuk masanya. | Arrastra la superposición en el vídeo para moverla, pellizca para el tamaño. Arrastra en la línea de tiempo para su tiempo. | Arraste a sobreposição no vídeo para mover, pince para o tamanho. Arraste na linha do tempo para o momento. | Faites glisser l'incrustation sur la vidéo pour la déplacer, pincez pour la taille. Glissez sur la timeline pour le timing. | Overlay im Video ziehen zum Verschieben, zusammenziehen für die Größe. Auf der Timeline ziehen für den Zeitpunkt. | 動画上でドラッグして移動、ピンチでサイズ変更。タイムラインでドラッグすると表示タイミングを変更できます。 | 영상에서 드래그해 옮기고 모아서 크기를 조절하세요. 타임라인에서 드래그해 시간을 바꿉니다. | Перетащите наложение на видео, сведите пальцы для размера. Тяните по таймлайну, чтобы изменить время.
+Tambahkan video utama dulu sebelum overlay. | Add a main video before adding an overlay. | Tambah video utama dahulu sebelum tindihan. | Añade primero un vídeo principal antes de la superposición. | Adicione primeiro um vídeo principal antes da sobreposição. | Ajoutez d'abord une vidéo principale avant l'incrustation. | Füge zuerst ein Hauptvideo hinzu, bevor du ein Overlay einfügst. | オーバーレイの前にメイン動画を追加してください。 | 오버레이를 추가하기 전에 메인 영상을 먼저 추가하세요. | Сначала добавьте основное видео, затем наложение.
+Maksimal 3 overlay tampil bersamaan. | A maximum of 3 overlays can appear at the same time. | Maksimum 3 tindihan boleh dipaparkan serentak. | Se pueden mostrar como máximo 3 superposiciones a la vez. | No máximo 3 sobreposições podem aparecer ao mesmo tempo. | 3 incrustations maximum peuvent s'afficher en même temps. | Maximal 3 Overlays können gleichzeitig erscheinen. | オーバーレイは同時に最大3つまで表示できます。 | 오버레이는 동시에 최대 3개까지 표시할 수 있습니다. | Одновременно можно показывать не более 3 наложений.
+"""
+
+    private val TABLE: String = T0 + T1 + T2 + T3 + T4 + T5 + T6 + T7 + T8 + T9 + T10
 
 }
 fun tr(s: String): String = L10n.tr(s)

@@ -3,6 +3,7 @@ package com.dik.videoedit.videoeditor
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.view.TextureView
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -10,6 +11,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import com.dik.videoedit.models.AudioTrack
 import com.dik.videoedit.models.Clip
+import com.dik.videoedit.models.OverlayClip
 import com.dik.videoedit.models.Project
 import com.dik.videoedit.videoprocessing.EffectsFactory
 import kotlin.math.abs
@@ -28,6 +30,19 @@ class PreviewController(private val context: Context) {
     }
 
     private val audioPlayers = LinkedHashMap<String, AudioHolder>()
+
+    /** Satu pemutar per video overlay; gambarnya ditampilkan lewat TextureView milik UI. */
+    private class OverlayHolder(val player: ExoPlayer, var item: OverlayClip, var signature: String) {
+        var lastVolume = -1f
+    }
+
+    private val overlayPlayers = LinkedHashMap<String, OverlayHolder>()
+    private val overlaySurfaces = HashMap<String, TextureView>()
+    private val boundSurfaces = HashMap<String, TextureView>()
+
+    private fun newOverlayPlayer(): ExoPlayer = ExoPlayer.Builder(context).build().apply {
+        setSeekParameters(SeekParameters.CLOSEST_SYNC)
+    }
 
     /** Pemutar khusus suara: trek gambar dimatikan, jadi aman dipakai untuk audio dari file video. */
     private fun newAudioPlayer(): ExoPlayer = ExoPlayer.Builder(context).build().apply {
@@ -124,6 +139,85 @@ class PreviewController(private val context: Context) {
         }
 
         updateAudio(p)
+        updateOverlays(p)
+    }
+
+    private fun updateOverlays(p: Project) {
+        val wanted = p.overlays.filter { !it.isImage }.take(MAX_OVERLAY_PLAYERS)
+        val ids = wanted.map { it.id }.toSet()
+        overlayPlayers.keys.filter { it !in ids }.forEach {
+            overlayPlayers.remove(it)?.player?.release()
+            boundSurfaces.remove(it)
+        }
+
+        for (o in wanted) {
+            val sig = "${o.uri}|${o.durationMs}"
+            val holder = overlayPlayers.getOrPut(o.id) { OverlayHolder(newOverlayPlayer(), o, "") }
+            if (holder.signature != sig) {
+                holder.player.setMediaItem(
+                    MediaItem.Builder()
+                        .setUri(o.uri)
+                        .setClippingConfiguration(
+                            MediaItem.ClippingConfiguration.Builder()
+                                .setStartPositionMs(0L)
+                                .setEndPositionMs(o.durationMs.coerceAtMost(o.sourceDurationMs))
+                                .build()
+                        )
+                        .build()
+                )
+                holder.player.prepare()
+                holder.signature = sig
+            }
+            holder.item = o
+            bindSurface(o.id)
+        }
+    }
+
+    private fun bindSurface(id: String) {
+        val view = overlaySurfaces[id] ?: return
+        val holder = overlayPlayers[id] ?: return
+        if (boundSurfaces[id] === view) return
+        holder.player.setVideoTextureView(view)
+        boundSurfaces[id] = view
+    }
+
+    /** UI memberi TextureView untuk overlay [id]; dipasang segera, atau begitu pemutarnya dibuat. */
+    fun attachOverlaySurface(id: String, view: TextureView) {
+        overlaySurfaces[id] = view
+        bindSurface(id)
+    }
+
+    fun detachOverlaySurface(id: String, view: TextureView) {
+        if (overlaySurfaces[id] === view) overlaySurfaces.remove(id)
+        if (boundSurfaces[id] === view) boundSurfaces.remove(id)
+        overlayPlayers[id]?.player?.clearVideoTextureView(view)
+    }
+
+    /** Menjalankan/menjeda pemutar overlay sesuai posisi playhead [globalMs]. */
+    fun syncOverlays(globalMs: Long, videoPlaying: Boolean) {
+        for (h in overlayPlayers.values) {
+            val o = h.item
+            val rel = globalMs - o.startMs
+            val inRange = rel >= 0 && rel < o.durationMs
+            val volume = if (inRange) o.volume else 0f
+            if (abs(volume - h.lastVolume) > 0.005f) {
+                h.player.volume = volume
+                h.lastVolume = volume
+            }
+            if (!inRange) {
+                if (h.player.playWhenReady) h.player.pause()
+            } else if (videoPlaying) {
+                if (!h.player.playWhenReady) {
+                    h.player.seekTo(rel)
+                    h.player.play()
+                } else if (h.player.playbackState == Player.STATE_READY && abs(h.player.currentPosition - rel) > DRIFT_MS) {
+                    h.player.seekTo(rel)
+                }
+            } else {
+                if (h.player.playWhenReady) h.player.pause()
+                if (abs(h.player.currentPosition - rel) > 80L) h.player.seekTo(rel)
+            }
+        }
     }
 
     private fun updateAudio(p: Project) {
@@ -234,6 +328,7 @@ class PreviewController(private val context: Context) {
     fun pause() {
         player.pause()
         audioPlayers.values.forEach { it.player.pause() }
+        overlayPlayers.values.forEach { it.player.pause() }
     }
 
     fun release() {
@@ -241,11 +336,18 @@ class PreviewController(private val context: Context) {
         player.release()
         audioPlayers.values.forEach { it.player.release() }
         audioPlayers.clear()
+        overlayPlayers.values.forEach { it.player.release() }
+        overlayPlayers.clear()
+        overlaySurfaces.clear()
+        boundSurfaces.clear()
     }
 
     private companion object {
         /** Batas pemutar audio bersamaan di preview (export tetap memakai semua klip audio). */
         const val MAX_AUDIO_PLAYERS = 8
+
+        /** Batas pemutar video overlay bersamaan di preview. */
+        const val MAX_OVERLAY_PLAYERS = 4
         const val DRIFT_MS = 250L
     }
 }

@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Animation
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.FilterVintage
 import androidx.compose.material.icons.filled.Subtitles
@@ -124,6 +125,7 @@ import com.dik.videoedit.components.TrimPreview
 import com.dik.videoedit.components.rememberPremiumStatus
 import com.dik.videoedit.models.AspectOption
 import com.dik.videoedit.models.Focus
+import com.dik.videoedit.models.OverlayClip
 import com.dik.videoedit.models.Project
 import com.dik.videoedit.videoeditor.PreviewController
 import com.dik.videoedit.videoeditor.formatTime
@@ -131,7 +133,7 @@ import com.dik.videoedit.videoprocessing.TextFit
 import com.dik.videoedit.viewmodels.EditorViewModel
 import kotlinx.coroutines.delay
 
-enum class Tool { CUT, CROP, SPEED, CLIP_VOLUME, AUDIO_VOLUME, AUDIO_FADE, TEXT, CAPTION, STICKER, ANIMATION, FILTER, EFFECT }
+enum class Tool { OVERLAY, CUT, CROP, SPEED, CLIP_VOLUME, AUDIO_VOLUME, AUDIO_FADE, TEXT, CAPTION, STICKER, ANIMATION, FILTER, EFFECT }
 
 private class ToolItem(val label: String, val icon: ImageVector, val enabled: Boolean = true, val onClick: () -> Unit)
 
@@ -199,6 +201,7 @@ private fun EditorContent(
             isPlaying = controller.player.isPlaying
             if (!scrubbing) posState.longValue = controller.globalMs()
             controller.syncAudio(posState.longValue, isPlaying)
+            controller.syncOverlays(posState.longValue, isPlaying)
             val idx = controller.player.currentMediaItemIndex
             if (isPlaying && idx != playingIndex) vm.select(idx)
             playingIndex = idx
@@ -219,6 +222,9 @@ private fun EditorContent(
 
     val addVideo = com.dik.videoedit.components.rememberMediaPicker { uris ->
         if (uris.isNotEmpty()) vm.addClips(uris)
+    }
+    val addOverlay = com.dik.videoedit.components.rememberMediaPicker { uris ->
+        if (uris.isNotEmpty()) vm.addOverlays(uris, posState.longValue)
     }
     val pickAudio = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.addAudio(uri, posState.longValue)
@@ -276,6 +282,12 @@ private fun EditorContent(
                         },
                         modifier = Modifier.matchParentSize(),
                     )
+                    OverlayLayer(
+                        project, controller, isPlaying, ui.selectedOverlay,
+                        onSelect = { id -> vm.focusOverlay(id) },
+                        onTransform = { id, x, y, sc -> vm.transformOverlay(id, x, y, sc) },
+                        onDelete = { id -> vm.removeOverlay(id) },
+                    ) { posState.longValue }
                     TextOverlays(
                         project, isPlaying,
                         onMove = { id, x, y, sc -> vm.moveText(id, x, y, sc) },
@@ -309,6 +321,7 @@ private fun EditorContent(
                 focus = ui.focus,
                 selectedClip = ui.selected,
                 selectedAudio = ui.selectedAudio,
+                selectedOverlay = ui.selectedOverlay,
                 positionMs = { posState.longValue },
                 onScrubStart = {
                     scrubbing = true
@@ -331,6 +344,17 @@ private fun EditorContent(
                 onTrimPreview = { trimPreview = it },
                 onMoveAudio = { id, startMs -> vm.moveAudio(id, startMs) },
                 onTrimAudio = { id, startMs, ts, te -> vm.trimAudio(id, startMs, ts, te) },
+                onSelectOverlay = { id ->
+                    vm.focusOverlay(id)
+                    val ov = project.overlays.firstOrNull { it.id == id }
+                    val pos = posState.longValue
+                    if (ov != null && (pos < ov.startMs || pos >= ov.endMs)) {
+                        controller.seekToGlobal(ov.startMs)
+                        posState.longValue = ov.startMs
+                    }
+                },
+                onMoveOverlay = { id, startMs -> vm.moveOverlay(id, startMs) },
+                onResizeOverlay = { id, dur -> vm.setOverlayDuration(id, dur) },
                 onAddClip = { launchAddVideo() },
                 onAddAudio = { launchPickAnyAudio() },
             )
@@ -339,6 +363,7 @@ private fun EditorContent(
                     Focus.NONE -> "Ketuk klip atau audio untuk memilih. Geser untuk menggulung, cubit untuk zoom."
                     Focus.CLIP -> "Tarik handle putih di ujung klip untuk memotong."
                     Focus.AUDIO -> "Geser audio untuk memindah. Tarik handle putih untuk memotong."
+                    Focus.OVERLAY -> "Geser overlay di video untuk memindah, cubit dua jari untuk ukuran. Geser di timeline untuk waktunya."
                 },
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -357,7 +382,9 @@ private fun EditorContent(
                 }
             }
             val backTool = ToolItem(tr("Kembali"), Icons.AutoMirrored.Filled.ArrowBack) { vm.clearFocus() }
+            val selectedOverlayClip = project.overlays.firstOrNull { it.id == ui.selectedOverlay }
             val generalTools = listOf(
+                ToolItem(tr("Overlay"), Icons.Filled.Layers) { addOverlay() },
                 ToolItem(tr("Musik"), Icons.Filled.MusicNote) { launchPickAudio() },
                 ToolItem(tr("Dari Video"), Icons.Filled.GraphicEq) { launchPickVideoAudio() },
                 ToolItem(tr("Crop"), Icons.Filled.Crop) { tool = Tool.CROP },
@@ -391,6 +418,11 @@ private fun EditorContent(
                     ToolItem(tr("Duplikat"), Icons.Filled.ContentCopy) { selectedAudioTrack?.let { vm.duplicateAudio(it.id) } },
                     ToolItem(tr("Hapus"), Icons.Filled.Delete) { selectedAudioTrack?.let { vm.removeAudio(it.id) } },
                 ) + generalTools
+                Focus.OVERLAY -> listOf(
+                    backTool,
+                    ToolItem(tr("Atur"), Icons.Filled.Tune) { tool = Tool.OVERLAY },
+                    ToolItem(tr("Hapus"), Icons.Filled.Delete) { selectedOverlayClip?.let { vm.removeOverlay(it.id) } },
+                ) + generalTools
                 Focus.NONE -> listOf(
                     ToolItem(tr("Potong"), Icons.Filled.ContentCut) { vm.focusClip(playingIndex) },
                     ToolItem(tr("Pisah"), Icons.Filled.VerticalSplit, onClick = splitNow),
@@ -418,6 +450,7 @@ private fun EditorContent(
         ) {
             Column(Modifier.fillMaxWidth().imePadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 20.dp)) {
                 when (t) {
+                    Tool.OVERLAY -> project.overlays.firstOrNull { it.id == ui.selectedOverlay }?.let { OverlayPanel(vm, project, it) }
                     Tool.CUT -> CutPanel(vm, project, ui.selected, onDone = { tool = null })
                     Tool.CROP -> CropPanel(vm, project)
                     Tool.SPEED -> SpeedPanel(vm, project, ui.selected)
@@ -537,7 +570,7 @@ private fun TextOverlays(
                 val gestures = if (t.caption) Modifier else Modifier
                     .pointerInput(t.id) {
                         awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
+                            awaitFirstDown(requireUnconsumed = false).consume()
                             selectedId = t.id
                             var moved = false
                             do {
@@ -601,4 +634,95 @@ private fun OverlayImage(path: String, widthPx: Float, modifier: Modifier) {
     val w = with(density) { widthPx.toDp() }
     val h = with(density) { (widthPx * b.height / b.width).toDp() }
     Image(bitmap = b.asImageBitmap(), contentDescription = null, modifier = modifier.size(w, h))
+}
+
+/**
+ * Overlay (video/foto di atas video utama) di preview. Posisi dan ukuran memakai rumus yang sama dengan export:
+ * pusat di koordinat NDC, lebar = [OverlayClip.scale] x lebar frame. Video overlay diputar oleh pemutar sendiri
+ * di PreviewController dan digambar lewat TextureView.
+ */
+@Composable
+private fun OverlayLayer(
+    project: Project,
+    controller: PreviewController,
+    playing: Boolean,
+    selectedId: String?,
+    onSelect: (String) -> Unit,
+    onTransform: (String, Float, Float, Float) -> Unit,
+    onDelete: (String) -> Unit,
+    positionMs: () -> Long,
+) {
+    if (project.overlays.isEmpty()) return
+    val now = positionMs()
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val density = LocalDensity.current
+        val wPx = with(density) { maxWidth.toPx() }
+        val hPx = with(density) { maxHeight.toPx() }
+        project.overlays.filter { now >= it.startMs && now < it.endMs }.forEach { o ->
+            key(o.id) {
+                var cx by remember(o.posX) { mutableFloatStateOf(o.posX) }
+                var cy by remember(o.posY) { mutableFloatStateOf(o.posY) }
+                var sc by remember(o.scale) { mutableFloatStateOf(o.scale) }
+                val selected = selectedId == o.id && !playing
+                val boxW = wPx * sc
+                val boxH = boxW / o.aspect
+                val place = Modifier.layout { m, c ->
+                    val p = m.measure(c.copy(minWidth = 0, minHeight = 0))
+                    layout(c.maxWidth, c.maxHeight) {
+                        p.place(
+                            ((cx + 1f) / 2f * wPx - p.width / 2f).roundToInt(),
+                            ((1f - cy) / 2f * hPx - p.height / 2f).roundToInt(),
+                        )
+                    }
+                }
+                val gestures = Modifier.pointerInput(o.id) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false).consume()
+                        onSelect(o.id)
+                        var moved = false
+                        do {
+                            val ev = awaitPointerEvent()
+                            val pan = ev.calculatePan()
+                            val zoom = ev.calculateZoom()
+                            if (pan != Offset.Zero || zoom != 1f) {
+                                moved = true
+                                cx = (cx + pan.x / (wPx / 2f)).coerceIn(-1f, 1f)
+                                cy = (cy - pan.y / (hPx / 2f)).coerceIn(-1f, 1f)
+                                sc = (sc * zoom).coerceIn(0.1f, 1.5f)
+                                ev.changes.forEach { if (it.positionChanged()) it.consume() }
+                            }
+                        } while (ev.changes.any { it.pressed })
+                        if (moved) onTransform(o.id, cx, cy, sc)
+                    }
+                }
+                Box(place.then(gestures).then(if (selected) Modifier.border(1.5.dp, Color.White) else Modifier)) {
+                    Box(Modifier.size(with(density) { boxW.toDp() }, with(density) { boxH.toDp() }).alpha(o.opacity)) {
+                        if (o.isImage) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(LocalContext.current).data(Uri.parse(o.uri)).size(720).build(),
+                                contentDescription = null,
+                                contentScale = ContentScale.FillBounds,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            AndroidView(
+                                factory = { ctx -> android.view.TextureView(ctx) },
+                                update = { controller.attachOverlaySurface(o.id, it) },
+                                onRelease = { controller.detachOverlaySurface(o.id, it) },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
+                    if (selected) {
+                        Box(
+                            Modifier.align(Alignment.TopEnd).size(28.dp).clip(CircleShape)
+                                .background(Color(0xCC000000))
+                                .clickable { onDelete(o.id) },
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(Icons.Filled.Close, "Hapus", tint = Color.White, modifier = Modifier.size(16.dp)) }
+                    }
+                }
+            }
+        }
+    }
 }
