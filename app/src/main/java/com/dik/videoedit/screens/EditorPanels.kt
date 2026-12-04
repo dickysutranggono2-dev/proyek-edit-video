@@ -593,7 +593,7 @@ internal fun CaptionPanel(vm: EditorViewModel, project: Project, positionMs: () 
 
 /** Pengaturan overlay terpilih: waktu mulai, lama tampil, transparansi, dan volume (video). */
 @Composable
-internal fun OverlayPanel(vm: EditorViewModel, project: Project, o: OverlayClip) {
+internal fun OverlayPanel(vm: EditorViewModel, project: Project, o: OverlayClip, bgStatus: String? = null) {
     val total = project.totalDurationMs
     PanelTitle(tr("Overlay"), o.name)
 
@@ -632,9 +632,92 @@ internal fun OverlayPanel(vm: EditorViewModel, project: Project, o: OverlayClip)
 
     if (!o.isImage) VolumeSlider(tr("Volume"), o.volume, key = o.id) { vm.setOverlayVolume(o.id, it) }
 
+    Spacer(Modifier.height(8.dp))
+    if (o.isImage) BackgroundRemoveSection(vm, o, bgStatus) else ChromaKeySection(vm, o)
+
     Spacer(Modifier.height(4.dp))
     Text(
         tr("Geser overlay di video untuk memindah posisi, cubit dua jari untuk mengubah ukuran."),
         fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+/** Hapus background foto overlay (model kecil diunduh sekali, diproses di HP). */
+@Composable
+private fun BackgroundRemoveSection(vm: EditorViewModel, o: OverlayClip, bgStatus: String?) {
+    Text(tr("Hapus Background"), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+    Text(
+        tr("Objek dipisah dari latar otomatis di HP. Model ±5 MB diunduh sekali, setelah itu tanpa internet."),
+        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Spacer(Modifier.height(8.dp))
+    if (bgStatus != null) {
+        Text(bgStatus, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+    } else {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { vm.removeOverlayBackground(o.id) }, enabled = !o.isCutout) {
+                Text(if (o.isCutout) tr("Background sudah dihapus") else tr("Hapus Background"))
+            }
+            if (o.isCutout) {
+                OutlinedButton(onClick = { vm.restoreOverlayBackground(o.id) }) { Text(tr("Kembalikan foto asli")) }
+            }
+        }
+    }
+}
+
+/** Chroma key untuk video overlay yang direkam di depan layar hijau atau biru. */
+@Composable
+private fun ChromaKeySection(vm: EditorViewModel, o: OverlayClip) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(tr("Layar hijau (Chroma Key)"), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(
+                tr("Warna latar dibuat transparan sehingga video utama terlihat di belakang objek."),
+                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(checked = o.chroma, onCheckedChange = { vm.setOverlayChroma(o.id, enabled = it) })
+    }
+    if (!o.chroma) return
+    Spacer(Modifier.height(8.dp))
+    Label(tr("Warna latar"))
+    val presets = listOf(
+        "Hijau" to OverlayClip.CHROMA_GREEN,
+        "Hijau terang" to 0xFF00FF00.toInt(),
+        "Biru" to OverlayClip.CHROMA_BLUE,
+        "Biru terang" to 0xFF0000FF.toInt(),
+    )
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        presets.forEach { (name, color) ->
+            FilterChip(
+                selected = o.chromaColor == color,
+                onClick = { vm.setOverlayChroma(o.id, color = color) },
+                label = { Text(tr(name)) },
+                leadingIcon = {
+                    Box(Modifier.size(14.dp).clip(CircleShape).background(androidx.compose.ui.graphics.Color(color)))
+                },
+            )
+        }
+    }
+    var sim by remember(o.id, o.chromaSimilarity) { mutableFloatStateOf(o.chromaSimilarity) }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(tr("Kemiripan warna"), fontSize = 14.sp)
+        Text("${(sim * 100).toInt()}%", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    }
+    Slider(
+        value = sim, onValueChange = { sim = it }, valueRange = 0.05f..0.6f,
+        onValueChangeFinished = { vm.setOverlayChroma(o.id, similarity = sim) },
+    )
+    var smooth by remember(o.id, o.chromaSmoothness) { mutableFloatStateOf(o.chromaSmoothness) }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(tr("Kehalusan tepi"), fontSize = 14.sp)
+        Text("${(smooth * 100).toInt()}%", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    }
+    Slider(
+        value = smooth, onValueChange = { smooth = it }, valueRange = 0f..0.3f,
+        onValueChangeFinished = { vm.setOverlayChroma(o.id, smoothness = smooth) },
     )
 }

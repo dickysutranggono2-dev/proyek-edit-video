@@ -450,7 +450,7 @@ private fun EditorContent(
         ) {
             Column(Modifier.fillMaxWidth().imePadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 20.dp)) {
                 when (t) {
-                    Tool.OVERLAY -> project.overlays.firstOrNull { it.id == ui.selectedOverlay }?.let { OverlayPanel(vm, project, it) }
+                    Tool.OVERLAY -> project.overlays.firstOrNull { it.id == ui.selectedOverlay }?.let { OverlayPanel(vm, project, it, ui.bgStatus) }
                     Tool.CUT -> CutPanel(vm, project, ui.selected, onDone = { tool = null })
                     Tool.CROP -> CropPanel(vm, project)
                     Tool.SPEED -> SpeedPanel(vm, project, ui.selected)

@@ -95,6 +95,15 @@ object ProjectJson {
                     put("opacity", o.opacity.toDouble())
                     put("volume", o.volume.toDouble())
                     put("hasAudio", o.hasAudio)
+                    if (o.originalUri != null) {
+                        put("originalUri", o.originalUri)
+                        put("originalWidth", o.originalWidth)
+                        put("originalHeight", o.originalHeight)
+                    }
+                    put("chroma", o.chroma)
+                    put("chromaColor", o.chromaColor)
+                    put("chromaSimilarity", o.chromaSimilarity.toDouble())
+                    put("chromaSmoothness", o.chromaSmoothness.toDouble())
                 })
             }
         })
@@ -185,6 +194,13 @@ object ProjectJson {
                 opacity = v.optDouble("opacity", 1.0).toFloat().coerceIn(0f, 1f),
                 volume = v.optDouble("volume", 1.0).toFloat().coerceIn(0f, 1f),
                 hasAudio = v.optBoolean("hasAudio", false),
+                originalUri = if (v.has("originalUri")) v.getString("originalUri") else null,
+                originalWidth = v.optInt("originalWidth", 0),
+                originalHeight = v.optInt("originalHeight", 0),
+                chroma = v.optBoolean("chroma", false),
+                chromaColor = v.optInt("chromaColor", OverlayClip.CHROMA_GREEN),
+                chromaSimilarity = v.optDouble("chromaSimilarity", 0.28).toFloat().coerceIn(0.02f, 0.7f),
+                chromaSmoothness = v.optDouble("chromaSmoothness", 0.10).toFloat().coerceIn(0f, 0.35f),
             )
         }
         val audioJson = o.optJSONArray("audio") ?: JSONArray()

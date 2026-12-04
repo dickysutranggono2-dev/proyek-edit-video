@@ -208,6 +208,15 @@ data class OverlayClip(
     val volume: Float = 1f,
     /** Video overlay punya trek suara. */
     val hasAudio: Boolean = false,
+    /** Foto asli sebelum background dihapus (null = belum pernah dihapus). */
+    val originalUri: String? = null,
+    val originalWidth: Int = 0,
+    val originalHeight: Int = 0,
+    /** Chroma key (layar hijau/biru) untuk video overlay. */
+    val chroma: Boolean = false,
+    val chromaColor: Int = CHROMA_GREEN,
+    val chromaSimilarity: Float = 0.28f,
+    val chromaSmoothness: Float = 0.10f,
 ) {
     val endMs: Long get() = startMs + durationMs
 
@@ -216,6 +225,13 @@ data class OverlayClip(
 
     /** Foto bisa dibuat selama apa pun; video paling lama sepanjang sumbernya. */
     val maxDurationMs: Long get() = if (isImage) 600_000L else sourceDurationMs
+
+    val isCutout: Boolean get() = originalUri != null
+
+    companion object {
+        const val CHROMA_GREEN = 0xFF00B140.toInt()
+        const val CHROMA_BLUE = 0xFF0047BB.toInt()
+    }
 }
 
 data class Project(

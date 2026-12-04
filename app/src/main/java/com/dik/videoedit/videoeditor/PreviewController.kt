@@ -12,6 +12,7 @@ import androidx.media3.exoplayer.SeekParameters
 import com.dik.videoedit.models.AudioTrack
 import com.dik.videoedit.models.Clip
 import com.dik.videoedit.models.OverlayClip
+import com.dik.videoedit.videoprocessing.ChromaKeyEffect
 import com.dik.videoedit.models.Project
 import com.dik.videoedit.videoprocessing.EffectsFactory
 import kotlin.math.abs
@@ -151,9 +152,14 @@ class PreviewController(private val context: Context) {
         }
 
         for (o in wanted) {
-            val sig = "${o.uri}|${o.durationMs}"
+            val sig = "${o.uri}|${o.durationMs}|${o.chroma}|${o.chromaColor}|${o.chromaSimilarity}|${o.chromaSmoothness}"
             val holder = overlayPlayers.getOrPut(o.id) { OverlayHolder(newOverlayPlayer(), o, "") }
             if (holder.signature != sig) {
+                // Chroma key di preview: efek yang sama dengan export, alpha di-premultiply untuk TextureView.
+                holder.player.setVideoEffects(
+                    if (o.chroma) listOf(ChromaKeyEffect(o.chromaColor, o.chromaSimilarity, o.chromaSmoothness, premultiply = true))
+                    else emptyList()
+                )
                 holder.player.setMediaItem(
                     MediaItem.Builder()
                         .setUri(o.uri)

@@ -27,6 +27,7 @@ import com.dik.videoedit.models.TextItem
 import com.dik.videoedit.models.TransitionType
 import com.dik.videoedit.videoeditor.Importer
 import com.dik.videoedit.videoeditor.ProjectOps
+import com.dik.videoedit.videoprocessing.BackgroundRemover
 import com.dik.videoedit.videoprocessing.VideoProbe
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -56,6 +57,8 @@ class EditorViewModel(private val c: AppContainer, private val projectId: String
         val busy: Boolean = false,
         /** Pesan proses keterangan otomatis; null = tidak sedang berjalan. */
         val captionStatus: String? = null,
+        /** Pesan proses hapus background (null = tidak berjalan). */
+        val bgStatus: String? = null,
         /** Model Whisper tiny sudah diunduh ke HP. */
         val modelReady: Boolean = false,
         /** Kemajuan unduhan model 0..1; null = tidak sedang mengunduh. */
@@ -567,6 +570,69 @@ class EditorViewModel(private val c: AppContainer, private val projectId: String
     fun setOverlayOpacity(id: String, v: Float) = changeOverlay(id) { it.copy(opacity = v.coerceIn(0.05f, 1f)) }
 
     fun setOverlayVolume(id: String, v: Float) = changeOverlay(id) { it.copy(volume = v.coerceIn(0f, 1f)) }
+
+    fun setOverlayChroma(
+        id: String,
+        enabled: Boolean? = null,
+        color: Int? = null,
+        similarity: Float? = null,
+        smoothness: Float? = null,
+    ) = changeOverlay(id) {
+        it.copy(
+            chroma = enabled ?: it.chroma,
+            chromaColor = color ?: it.chromaColor,
+            chromaSimilarity = (similarity ?: it.chromaSimilarity).coerceIn(0.02f, 0.7f),
+            chromaSmoothness = (smoothness ?: it.chromaSmoothness).coerceIn(0f, 0.35f),
+        )
+    }
+
+    /** Hapus background foto overlay: model diunduh sekali (±5 MB), lalu diproses di HP. */
+    fun removeOverlayBackground(id: String) {
+        val ov = _state.value.project?.overlays?.firstOrNull { it.id == id && it.isImage } ?: return
+        if (_state.value.bgStatus != null) return
+        viewModelScope.launch {
+            try {
+                if (!BackgroundRemover.isReady(c.context)) {
+                    _state.update { it.copy(bgStatus = tr("Mengunduh model…")) }
+                    BackgroundRemover.download(c.context) { p ->
+                        _state.update { it.copy(bgStatus = "${tr("Mengunduh model…")} ${(p * 100).toInt()}%") }
+                    }
+                }
+                _state.update { it.copy(bgStatus = tr("Menghapus background…")) }
+                val res = BackgroundRemover.remove(c.context, Uri.parse(ov.uri))
+                commit { p ->
+                    p.copy(overlays = p.overlays.map {
+                        if (it.id != id) it else it.copy(
+                            uri = res.uri, width = res.width, height = res.height,
+                            originalUri = it.originalUri ?: it.uri,
+                            originalWidth = if (it.originalUri == null) it.width else it.originalWidth,
+                            originalHeight = if (it.originalUri == null) it.height else it.originalHeight,
+                        )
+                    })
+                }
+                messages.tryEmit(tr("Background dihapus."))
+            } catch (e: BackgroundRemover.RemoveException) {
+                messages.tryEmit(tr(e.message ?: "Gagal menghapus background."))
+            } catch (e: Exception) {
+                messages.tryEmit(tr("Gagal menghapus background."))
+            } catch (e: OutOfMemoryError) {
+                messages.tryEmit(tr("Foto terlalu besar untuk diproses."))
+            } finally {
+                _state.update { it.copy(bgStatus = null) }
+            }
+        }
+    }
+
+    /** Kembalikan foto asli (background muncul lagi). */
+    fun restoreOverlayBackground(id: String) = changeOverlay(id) {
+        val orig = it.originalUri ?: return@changeOverlay it
+        it.copy(
+            uri = orig,
+            width = it.originalWidth.takeIf { w -> w > 0 } ?: it.width,
+            height = it.originalHeight.takeIf { h -> h > 0 } ?: it.height,
+            originalUri = null, originalWidth = 0, originalHeight = 0,
+        )
+    }
 
     fun removeOverlay(id: String) = commit { p -> p.copy(overlays = p.overlays.filterNot { it.id == id }) }
 
