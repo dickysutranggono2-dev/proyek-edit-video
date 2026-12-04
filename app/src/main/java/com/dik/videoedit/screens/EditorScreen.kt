@@ -363,7 +363,7 @@ private fun EditorContent(
                     Focus.NONE -> "Ketuk klip atau audio untuk memilih. Geser untuk menggulung, cubit untuk zoom."
                     Focus.CLIP -> "Tarik handle putih di ujung klip untuk memotong."
                     Focus.AUDIO -> "Geser audio untuk memindah. Tarik handle putih untuk memotong."
-                    Focus.OVERLAY -> "Geser overlay di video untuk memindah, cubit dua jari untuk ukuran. Geser di timeline untuk waktunya."
+                    Focus.OVERLAY -> "Geser overlay di video untuk memindah, tarik titik putih di sudutnya untuk ukuran. Geser di timeline untuk waktunya."
                 },
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -636,10 +636,20 @@ private fun OverlayImage(path: String, widthPx: Float, modifier: Modifier) {
     Image(bitmap = b.asImageBitmap(), contentDescription = null, modifier = modifier.size(w, h))
 }
 
+/** Jarak titik tengah pegangan sudut dari tepi overlay. */
+private val HANDLE_INSET = 14.dp
+
+/** Posisi/ukuran sementara selama overlay digeser atau dicubit (belum disimpan ke proyek). */
+private class LiveXf(val id: String, val x: Float, val y: Float, val s: Float)
+
 /**
  * Overlay (video/foto di atas video utama) di preview. Posisi dan ukuran memakai rumus yang sama dengan export:
  * pusat di koordinat NDC, lebar = [OverlayClip.scale] x lebar frame. Video overlay diputar oleh pemutar sendiri
  * di PreviewController dan digambar lewat TextureView.
+ *
+ * Gestur ditangani satu kali di lapisan penuh: sentuhan pertama harus mengenai overlay, tetapi jari kedua boleh
+ * di mana saja, sehingga overlay kecil tetap bisa dicubit. Perubahan sementara hanya memicu ulang layout
+ * (bukan komposisi) supaya geseran mulus; nilai disimpan ke proyek saat jari diangkat.
  */
 @Composable
 private fun OverlayLayer(
@@ -654,72 +664,158 @@ private fun OverlayLayer(
 ) {
     if (project.overlays.isEmpty()) return
     val now = positionMs()
+    val active = project.overlays.filter { now >= it.startMs && now < it.endMs }
+    var live by remember { mutableStateOf<LiveXf?>(null) }
+    val latestActive by androidx.compose.runtime.rememberUpdatedState(active)
+    val latestOnSelect by androidx.compose.runtime.rememberUpdatedState(onSelect)
+    val latestOnTransform by androidx.compose.runtime.rememberUpdatedState(onTransform)
+    val latestSelected by androidx.compose.runtime.rememberUpdatedState(if (playing) null else selectedId)
+    val context = LocalContext.current
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val wPx = with(density) { maxWidth.toPx() }
         val hPx = with(density) { maxHeight.toPx() }
-        project.overlays.filter { now >= it.startMs && now < it.endMs }.forEach { o ->
-            key(o.id) {
-                var cx by remember(o.posX) { mutableFloatStateOf(o.posX) }
-                var cy by remember(o.posY) { mutableFloatStateOf(o.posY) }
-                var sc by remember(o.scale) { mutableFloatStateOf(o.scale) }
-                val selected = selectedId == o.id && !playing
-                val boxW = wPx * sc
-                val boxH = boxW / o.aspect
-                val place = Modifier.layout { m, c ->
-                    val p = m.measure(c.copy(minWidth = 0, minHeight = 0))
-                    layout(c.maxWidth, c.maxHeight) {
-                        p.place(
-                            ((cx + 1f) / 2f * wPx - p.width / 2f).roundToInt(),
-                            ((1f - cy) / 2f * hPx - p.height / 2f).roundToInt(),
+        val slopPx = with(density) { 14.dp.toPx() }
+        val handleInsetPx = with(density) { HANDLE_INSET.toPx() }
+        val handleHitPx = with(density) { 30.dp.toPx() }
+        val dims by androidx.compose.runtime.rememberUpdatedState(wPx to hPx)
+
+        fun xfOf(o: OverlayClip): Triple<Float, Float, Float> =
+            live?.takeIf { it.id == o.id }?.let { Triple(it.x, it.y, it.s) } ?: Triple(o.posX, o.posY, o.scale)
+
+        Box(
+            Modifier.fillMaxSize().pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (down.isConsumed) return@awaitEachGesture // ditangani tombol X
+                    val (w, h) = dims
+
+                    // 1) Pegangan sudut overlay terpilih: tarik untuk mengubah ukuran (pusat tetap di tempat).
+                    val sel = latestActive.firstOrNull { it.id == latestSelected }
+                    if (sel != null) {
+                        val (x0, y0, s0) = xfOf(sel)
+                        val bw0 = w * s0
+                        val bh0 = bw0 / sel.aspect
+                        val cxp = (x0 + 1f) / 2f * w
+                        val cyp = (1f - y0) / 2f * h
+                        // Tiga sudut: kiri-atas, kiri-bawah, kanan-bawah (kanan-atas = tombol hapus).
+                        val corners = listOf(
+                            Offset(cxp - bw0 / 2f + handleInsetPx, cyp - bh0 / 2f + handleInsetPx),
+                            Offset(cxp - bw0 / 2f + handleInsetPx, cyp + bh0 / 2f - handleInsetPx),
+                            Offset(cxp + bw0 / 2f - handleInsetPx, cyp + bh0 / 2f - handleInsetPx),
                         )
-                    }
-                }
-                val gestures = Modifier.pointerInput(o.id) {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false).consume()
-                        onSelect(o.id)
-                        var moved = false
-                        do {
-                            val ev = awaitPointerEvent()
-                            val pan = ev.calculatePan()
-                            val zoom = ev.calculateZoom()
-                            if (pan != Offset.Zero || zoom != 1f) {
-                                moved = true
-                                cx = (cx + pan.x / (wPx / 2f)).coerceIn(-1f, 1f)
-                                cy = (cy - pan.y / (hPx / 2f)).coerceIn(-1f, 1f)
-                                sc = (sc * zoom).coerceIn(0.1f, 1.5f)
-                                ev.changes.forEach { if (it.positionChanged()) it.consume() }
-                            }
-                        } while (ev.changes.any { it.pressed })
-                        if (moved) onTransform(o.id, cx, cy, sc)
-                    }
-                }
-                Box(place.then(gestures).then(if (selected) Modifier.border(1.5.dp, Color.White) else Modifier)) {
-                    Box(Modifier.size(with(density) { boxW.toDp() }, with(density) { boxH.toDp() }).alpha(o.opacity)) {
-                        if (o.isImage) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(LocalContext.current).data(Uri.parse(o.uri)).size(720).build(),
-                                contentDescription = null,
-                                contentScale = ContentScale.FillBounds,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        } else {
-                            AndroidView(
-                                factory = { ctx -> android.view.TextureView(ctx) },
-                                update = { controller.attachOverlaySurface(o.id, it) },
-                                onRelease = { controller.detachOverlaySurface(o.id, it) },
-                                modifier = Modifier.fillMaxSize(),
-                            )
+                        if (corners.any { (it - down.position).getDistance() <= handleHitPx }) {
+                            down.consume()
+                            latestOnSelect(sel.id)
+                            val center = Offset(cxp, cyp)
+                            val startDist = (down.position - center).getDistance().coerceAtLeast(1f)
+                            var sc = s0
+                            var moved = false
+                            do {
+                                val ev = awaitPointerEvent()
+                                val pos = ev.changes.firstOrNull { it.pressed }?.position
+                                if (pos != null) {
+                                    val ns = (s0 * (pos - center).getDistance() / startDist).coerceIn(0.1f, 1.5f)
+                                    if (ns != sc) {
+                                        sc = ns
+                                        moved = true
+                                        live = LiveXf(sel.id, x0, y0, sc)
+                                    }
+                                    ev.changes.forEach { if (it.positionChanged()) it.consume() }
+                                }
+                            } while (ev.changes.any { it.pressed })
+                            if (moved) latestOnTransform(sel.id, x0, y0, sc)
+                            return@awaitEachGesture
                         }
                     }
-                    if (selected) {
-                        Box(
-                            Modifier.align(Alignment.TopEnd).size(28.dp).clip(CircleShape)
-                                .background(Color(0xCC000000))
-                                .clickable { onDelete(o.id) },
-                            contentAlignment = Alignment.Center,
-                        ) { Icon(Icons.Filled.Close, "Hapus", tint = Color.White, modifier = Modifier.size(16.dp)) }
+
+                    // 2) Badan overlay: geser (satu jari) atau cubit (dua jari).
+                    val hit = latestActive.lastOrNull { o ->
+                        val (x, y, s) = xfOf(o)
+                        val bw = w * s
+                        val bh = bw / o.aspect
+                        val cxp = (x + 1f) / 2f * w
+                        val cyp = (1f - y) / 2f * h
+                        kotlin.math.abs(down.position.x - cxp) <= bw / 2f + slopPx &&
+                            kotlin.math.abs(down.position.y - cyp) <= bh / 2f + slopPx
+                    } ?: return@awaitEachGesture
+                    down.consume()
+                    latestOnSelect(hit.id)
+                    var (cx, cy, sc) = xfOf(hit)
+                    var moved = false
+                    do {
+                        val ev = awaitPointerEvent()
+                        val pan = ev.calculatePan()
+                        val zoom = ev.calculateZoom()
+                        if (pan != Offset.Zero || zoom != 1f) {
+                            moved = true
+                            cx = (cx + pan.x / (w / 2f)).coerceIn(-1f, 1f)
+                            cy = (cy - pan.y / (h / 2f)).coerceIn(-1f, 1f)
+                            sc = (sc * zoom).coerceIn(0.1f, 1.5f)
+                            live = LiveXf(hit.id, cx, cy, sc)
+                            ev.changes.forEach { if (it.positionChanged()) it.consume() }
+                        }
+                    } while (ev.changes.any { it.pressed })
+                    if (moved) latestOnTransform(hit.id, cx, cy, sc)
+                }
+            },
+        ) {
+            active.forEach { o ->
+                key(o.id) {
+                    // Setelah nilai tersimpan ke proyek (atau berubah karena undo), lepas nilai sementara.
+                    LaunchedEffect(o.posX, o.posY, o.scale) { if (live?.id == o.id) live = null }
+                    val selected = selectedId == o.id && !playing
+                    Box(
+                        Modifier.layout { m, c ->
+                            val (x, y, s) = xfOf(o)
+                            val bw = (wPx * s).roundToInt().coerceAtLeast(8)
+                            val bh = (bw / o.aspect).roundToInt().coerceAtLeast(8)
+                            val p = m.measure(androidx.compose.ui.unit.Constraints.fixed(bw, bh))
+                            layout(c.maxWidth, c.maxHeight) {
+                                p.place(
+                                    ((x + 1f) / 2f * wPx - bw / 2f).roundToInt(),
+                                    ((1f - y) / 2f * hPx - bh / 2f).roundToInt(),
+                                )
+                            }
+                        },
+                    ) {
+                        Box(Modifier.fillMaxSize().alpha(o.opacity)) {
+                            if (o.isImage) {
+                                AsyncImage(
+                                    model = remember(o.uri) {
+                                        ImageRequest.Builder(context).data(Uri.parse(o.uri)).size(720).build()
+                                    },
+                                    contentDescription = null,
+                                    contentScale = ContentScale.FillBounds,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else {
+                                AndroidView(
+                                    factory = { ctx -> android.view.TextureView(ctx) },
+                                    update = { controller.attachOverlaySurface(o.id, it) },
+                                    onRelease = { controller.detachOverlaySurface(o.id, it) },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
+                        if (selected) {
+                            Box(Modifier.fillMaxSize().border(1.5.dp, Color.White))
+                            // Pegangan sudut untuk mengubah ukuran (ditangani oleh gestur di lapisan atas).
+                            listOf(Alignment.TopStart, Alignment.BottomStart, Alignment.BottomEnd).forEach { corner ->
+                                Box(
+                                    Modifier.align(corner).padding(HANDLE_INSET - 10.dp).size(20.dp)
+                                        .clip(CircleShape).background(Color.White)
+                                        .border(2.dp, Color(0xFF00B4A0), CircleShape),
+                                )
+                            }
+                            Box(
+                                Modifier.align(Alignment.TopEnd).size(28.dp).clip(CircleShape)
+                                    .background(Color(0xCC000000))
+                                    .clickable { onDelete(o.id) },
+                                contentAlignment = Alignment.Center,
+                            ) { Icon(Icons.Filled.Close, "Hapus", tint = Color.White, modifier = Modifier.size(16.dp)) }
+                        }
                     }
                 }
             }

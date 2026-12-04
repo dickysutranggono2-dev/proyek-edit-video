@@ -637,7 +637,7 @@ internal fun OverlayPanel(vm: EditorViewModel, project: Project, o: OverlayClip,
 
     Spacer(Modifier.height(4.dp))
     Text(
-        tr("Geser overlay di video untuk memindah posisi, cubit dua jari untuk mengubah ukuran."),
+        tr("Geser overlay di video untuk memindah posisi, tarik titik putih di sudutnya untuk mengubah ukuran."),
         fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
