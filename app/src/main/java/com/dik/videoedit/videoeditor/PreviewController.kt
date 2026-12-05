@@ -35,6 +35,7 @@ class PreviewController(private val context: Context) {
     /** Satu pemutar per video overlay; gambarnya ditampilkan lewat TextureView milik UI. */
     private class OverlayHolder(val player: ExoPlayer, var item: OverlayClip, var signature: String) {
         var lastVolume = -1f
+        var lastSeekAt = 0L
     }
 
     private val overlayPlayers = LinkedHashMap<String, OverlayHolder>()
@@ -213,15 +214,29 @@ class PreviewController(private val context: Context) {
             if (!inRange) {
                 if (h.player.playWhenReady) h.player.pause()
             } else if (videoPlaying) {
+                val nowMs = android.os.SystemClock.elapsedRealtime()
                 if (!h.player.playWhenReady) {
-                    h.player.seekTo(rel)
+                    // Mulai putar: seek tepat (bukan ke keyframe terdekat) bila posisinya jauh, lalu jalan.
+                    if (abs(h.player.currentPosition - rel) > 150L) {
+                        h.player.setSeekParameters(SeekParameters.EXACT)
+                        h.player.seekTo(rel)
+                        h.lastSeekAt = nowMs
+                    }
                     h.player.play()
-                } else if (h.player.playbackState == Player.STATE_READY && abs(h.player.currentPosition - rel) > DRIFT_MS) {
+                } else if (h.player.playbackState == Player.STATE_READY &&
+                    nowMs - h.lastSeekAt > 1500L && abs(h.player.currentPosition - rel) > DRIFT_MS
+                ) {
+                    // Koreksi jarang-jarang: seek terus-menerus justru membuat video tersendat.
+                    h.player.setSeekParameters(SeekParameters.EXACT)
                     h.player.seekTo(rel)
+                    h.lastSeekAt = nowMs
                 }
             } else {
                 if (h.player.playWhenReady) h.player.pause()
-                if (abs(h.player.currentPosition - rel) > 80L) h.player.seekTo(rel)
+                if (abs(h.player.currentPosition - rel) > 80L) {
+                    h.player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                    h.player.seekTo(rel)
+                }
             }
         }
     }

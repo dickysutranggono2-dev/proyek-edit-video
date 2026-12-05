@@ -205,7 +205,10 @@ private fun EditorContent(
             isPlaying = controller.player.isPlaying
             if (!scrubbing) posState.longValue = controller.globalMs()
             controller.syncAudio(posState.longValue, isPlaying)
-            controller.syncOverlays(posState.longValue, isPlaying)
+            controller.syncOverlays(
+                posState.longValue,
+                controller.player.playWhenReady && controller.player.playbackState != androidx.media3.common.Player.STATE_ENDED,
+            )
             val idx = controller.player.currentMediaItemIndex
             if (isPlaying && idx != playingIndex) vm.select(idx)
             playingIndex = idx
