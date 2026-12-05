@@ -204,6 +204,8 @@ data class OverlayClip(
     val posX: Float = 0.45f,
     val posY: Float = 0.55f,
     val scale: Float = 0.42f,
+    /** Pengali tinggi terhadap rasio asli (1 = proporsional); diubah dengan menarik sisi atas/bawah. */
+    val stretch: Float = 1f,
     val opacity: Float = 1f,
     val volume: Float = 1f,
     /** Video overlay punya trek suara. */
@@ -222,6 +224,9 @@ data class OverlayClip(
 
     /** Lebar / tinggi tampilan. */
     val aspect: Float get() = if (height > 0 && width > 0) width.toFloat() / height else 1f
+
+    /** Lebar / tinggi yang tampil, memperhitungkan [stretch]. */
+    val displayAspect: Float get() = aspect / stretch
 
     /** Foto bisa dibuat selama apa pun; video paling lama sepanjang sumbernya. */
     val maxDurationMs: Long get() = if (isImage) 600_000L else sourceDurationMs

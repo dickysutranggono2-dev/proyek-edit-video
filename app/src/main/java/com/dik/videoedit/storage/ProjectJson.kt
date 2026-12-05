@@ -92,6 +92,7 @@ object ProjectJson {
                     put("posX", o.posX.toDouble())
                     put("posY", o.posY.toDouble())
                     put("scale", o.scale.toDouble())
+                    put("stretch", o.stretch.toDouble())
                     put("opacity", o.opacity.toDouble())
                     put("volume", o.volume.toDouble())
                     put("hasAudio", o.hasAudio)
@@ -191,6 +192,7 @@ object ProjectJson {
                 posX = v.optDouble("posX", 0.45).toFloat().coerceIn(-1f, 1f),
                 posY = v.optDouble("posY", 0.55).toFloat().coerceIn(-1f, 1f),
                 scale = v.optDouble("scale", 0.42).toFloat().coerceIn(0.1f, 1.5f),
+                stretch = v.optDouble("stretch", 1.0).toFloat().coerceIn(0.1f, 4f),
                 opacity = v.optDouble("opacity", 1.0).toFloat().coerceIn(0f, 1f),
                 volume = v.optDouble("volume", 1.0).toFloat().coerceIn(0f, 1f),
                 hasAudio = v.optBoolean("hasAudio", false),

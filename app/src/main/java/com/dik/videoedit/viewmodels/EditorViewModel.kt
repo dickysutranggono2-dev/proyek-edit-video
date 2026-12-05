@@ -563,8 +563,11 @@ class EditorViewModel(private val c: AppContainer, private val projectId: String
     }
 
     /** Posisi bebas hasil geser dan ukuran hasil cubit di video. */
-    fun transformOverlay(id: String, x: Float, y: Float, scale: Float) = changeOverlay(id) {
-        it.copy(posX = x.coerceIn(-1f, 1f), posY = y.coerceIn(-1f, 1f), scale = scale.coerceIn(0.1f, 1.5f))
+    fun transformOverlay(id: String, x: Float, y: Float, scale: Float, stretch: Float = 1f) = changeOverlay(id) {
+        it.copy(
+            posX = x.coerceIn(-1f, 1f), posY = y.coerceIn(-1f, 1f),
+            scale = scale.coerceIn(0.1f, 1.5f), stretch = stretch.coerceIn(0.1f, 4f),
+        )
     }
 
     fun setOverlayOpacity(id: String, v: Float) = changeOverlay(id) { it.copy(opacity = v.coerceIn(0.05f, 1f)) }

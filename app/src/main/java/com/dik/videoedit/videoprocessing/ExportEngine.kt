@@ -260,7 +260,7 @@ class ExportEngine(private val context: Context) {
     private fun overlayItem(ov: OverlayClip, w: Int, h: Int): EditedMediaItem {
         // Ukuran piksel overlay di hasil akhir: lebar = scale x lebar frame, tinggi mengikuti rasio sumber.
         val ow = ((w * ov.scale).roundToInt().coerceAtLeast(16)) and 1.inv()
-        val oh = ((ow / ov.aspect).roundToInt().coerceAtLeast(16)) and 1.inv()
+        val oh = ((ow / ov.displayAspect).roundToInt().coerceAtLeast(16)) and 1.inv()
         val fxList = mutableListOf<Effect>(Presentation.createForWidthAndHeight(ow, oh, Presentation.LAYOUT_STRETCH_TO_FIT))
         // Chroma key: warna layar hijau/biru dibuat transparan, jadi video utama terlihat tembus di belakangnya.
         if (!ov.isImage && ov.chroma) {
