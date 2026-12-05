@@ -41,6 +41,10 @@ object ProjectJson {
         put("transition", p.transition.name)
         put("animation", p.animation.name)
         put("noiseReduction", p.noiseReduction)
+        put("mainScale", p.mainScale.toDouble())
+        put("mainX", p.mainX.toDouble())
+        put("mainY", p.mainY.toDouble())
+        put("mainStretch", p.mainStretch.toDouble())
         put("clips", JSONArray().apply {
             p.clips.forEach { c ->
                 put(JSONObject().apply {
@@ -258,6 +262,10 @@ object ProjectJson {
             animation = o.optString("animation").toEnum(AnimationType.NONE),
             noiseReduction = o.optBoolean("noiseReduction", false),
             overlays = overlays,
+            mainScale = o.optDouble("mainScale", 1.0).toFloat().coerceIn(0.2f, 5f),
+            mainX = o.optDouble("mainX", 0.0).toFloat().coerceIn(-3f, 3f),
+            mainY = o.optDouble("mainY", 0.0).toFloat().coerceIn(-3f, 3f),
+            mainStretch = o.optDouble("mainStretch", 1.0).toFloat().coerceIn(0.1f, 6f),
         )
     }.getOrNull()
 }

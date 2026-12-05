@@ -705,6 +705,15 @@ class EditorViewModel(private val c: AppContainer, private val projectId: String
     }
 
     /** Memindahkan teks/stiker/overlay ke posisi bebas (pusat, koordinat NDC) hasil geser di video. */
+    fun setMainTransform(x: Float, y: Float, scale: Float, stretch: Float = 1f) = commit {
+        it.copy(
+            mainX = x.coerceIn(-3f, 3f), mainY = y.coerceIn(-3f, 3f),
+            mainScale = scale.coerceIn(0.2f, 5f), mainStretch = stretch.coerceIn(0.1f, 6f),
+        )
+    }
+
+    fun resetMainTransform() = setMainTransform(0f, 0f, 1f, 1f)
+
     fun moveText(id: String, x: Float, y: Float, scale: Float) = commit { p ->
         p.copy(texts = p.texts.map {
             if (it.id == id) it.copy(posX = x.coerceIn(-1f, 1f), posY = y.coerceIn(-1f, 1f), scale = scale.coerceIn(0.3f, 4f)) else it

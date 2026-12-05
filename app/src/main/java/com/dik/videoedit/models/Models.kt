@@ -261,7 +261,14 @@ data class Project(
     val lookStrength: Float = 1f,
     val adjust: Adjust = Adjust(),
     val overlays: List<OverlayClip> = emptyList(),
+    /** Posisi/ukuran video utama di dalam frame: skala, geser x/y (satuan NDC, 2 = lebar penuh). */
+    val mainScale: Float = 1f,
+    val mainX: Float = 0f,
+    val mainY: Float = 0f,
+    /** Tinggi relatif terhadap lebar (peregangan): 1 = proporsional. */
+    val mainStretch: Float = 1f,
 ) {
+    val mainMoved: Boolean get() = mainScale != 1f || mainX != 0f || mainY != 0f || mainStretch != 1f
     val totalDurationMs: Long get() = clips.sumOf { it.effectiveMs }
 
     /** Ujung timeline, termasuk audio yang melewati akhir video. */

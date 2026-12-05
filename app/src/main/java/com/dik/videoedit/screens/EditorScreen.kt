@@ -75,6 +75,10 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
@@ -271,17 +275,139 @@ private fun EditorContent(
                     Modifier.align(Alignment.Center).then(sizeMod).clip(RoundedCornerShape(14.dp)).background(Color.Black)
                         .clickable { controller.togglePlay() },
                 ) {
+                    // Posisi/ukuran video utama: geser = pindah, cubit = besar/kecil, titik putih = tarik sisi/sudut.
+                    var mainLive by remember { mutableStateOf<MainXf?>(null) }
+                    LaunchedEffect(project.mainX, project.mainY, project.mainScale, project.mainStretch) { mainLive = null }
+                    val curMain = rememberUpdatedState(MainXf(project.mainX, project.mainY, project.mainScale, project.mainStretch))
+                    val showMainHandles = !isPlaying && ui.selectedOverlay == null
+                    val showHandlesState = rememberUpdatedState(showMainHandles)
                     AndroidView(
                         factory = { ctx ->
-                            PlayerView(ctx).apply {
+                            (android.view.LayoutInflater.from(ctx).inflate(com.dik.videoedit.R.layout.player_texture, null) as PlayerView).apply {
                                 useController = false
                                 resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                                 setShutterBackgroundColor(android.graphics.Color.BLACK)
                                 player = controller.player
                             }
                         },
-                        modifier = Modifier.matchParentSize(),
+                        modifier = Modifier.matchParentSize().graphicsLayer {
+                            val m = mainLive ?: curMain.value
+                            scaleX = m.s
+                            scaleY = m.s * m.st
+                            translationX = m.x * size.width / 2f
+                            translationY = -m.y * size.height / 2f
+                        },
                     )
+                    Box(
+                        Modifier.matchParentSize()
+                            .drawBehind {
+                                if (!showMainHandles) return@drawBehind
+                                val m = mainLive ?: curMain.value
+                                val ins = HANDLE_INSET.toPx()
+                                val bw = size.width * m.s
+                                val bh = size.height * m.s * m.st
+                                val cx = (m.x + 1f) / 2f * size.width
+                                val cy = (1f - m.y) / 2f * size.height
+                                drawRect(
+                                    Color.White, Offset(cx - bw / 2f, cy - bh / 2f),
+                                    androidx.compose.ui.geometry.Size(bw, bh), style = Stroke(1.5.dp.toPx()),
+                                )
+                                mainGripPoints(cx, cy, bw, bh, ins, size.width, size.height).forEach { (_, p) ->
+                                    drawCircle(Color.White, 10.dp.toPx(), p)
+                                    drawCircle(Color(0xFF00B4A0), 10.dp.toPx(), p, style = Stroke(2.dp.toPx()))
+                                }
+                            }
+                            .pointerInput(Unit) {
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = true)
+                                    val w = size.width.toFloat()
+                                    val h = size.height.toFloat()
+                                    val start = mainLive ?: curMain.value
+                                    var cur = start
+                                    val bw0 = w * start.s
+                                    val bh0 = h * start.s * start.st
+                                    val cx0 = (start.x + 1f) / 2f * w
+                                    val cy0 = (1f - start.y) / 2f * h
+                                    val minSide = 36.dp.toPx()
+                                    val grab = if (!showHandlesState.value) null else
+                                        mainGripPoints(cx0, cy0, bw0, bh0, 14.dp.toPx(), w, h)
+                                            .minByOrNull { (it.second - down.position).getDistance() }
+                                            ?.takeIf { (it.second - down.position).getDistance() <= 30.dp.toPx() }
+                                    var moved = false
+                                    if (grab != null) {
+                                        down.consume()
+                                        val center0 = Offset(cx0, cy0)
+                                        val startDist = (down.position - center0).getDistance().coerceAtLeast(1f)
+                                        do {
+                                            val ev = awaitPointerEvent()
+                                            val pos = ev.changes.firstOrNull { it.pressed }?.position
+                                            if (pos != null) {
+                                                val dx = pos.x - down.position.x
+                                                val dy = pos.y - down.position.y
+                                                var nw = bw0
+                                                var nh = bh0
+                                                var ncx = cx0
+                                                var ncy = cy0
+                                                when (grab.first) {
+                                                    Grip.CORNER -> {
+                                                        val k = (pos - center0).getDistance() / startDist
+                                                        nw = bw0 * k
+                                                        nh = bh0 * k
+                                                    }
+                                                    Grip.RIGHT -> { nw = bw0 + dx; ncx = cx0 - bw0 / 2f + nw.coerceAtLeast(minSide) / 2f }
+                                                    Grip.LEFT -> { nw = bw0 - dx; ncx = cx0 + bw0 / 2f - nw.coerceAtLeast(minSide) / 2f }
+                                                    Grip.BOTTOM -> { nh = bh0 + dy; ncy = cy0 - bh0 / 2f + nh.coerceAtLeast(minSide) / 2f }
+                                                    Grip.TOP -> { nh = bh0 - dy; ncy = cy0 + bh0 / 2f - nh.coerceAtLeast(minSide) / 2f }
+                                                }
+                                                nw = nw.coerceIn(minSide, w * 5f)
+                                                nh = nh.coerceIn(minSide, h * 5f)
+                                                val ns = nw / w
+                                                cur = MainXf(
+                                                    (ncx / w * 2f - 1f).coerceIn(-3f, 3f),
+                                                    (1f - ncy / h * 2f).coerceIn(-3f, 3f),
+                                                    ns, (nh / (h * ns)).coerceIn(0.1f, 6f),
+                                                )
+                                                moved = true
+                                                mainLive = cur
+                                                ev.changes.forEach { if (it.positionChanged()) it.consume() }
+                                            }
+                                        } while (ev.changes.any { it.pressed })
+                                    } else {
+                                        var pastSlop = false
+                                        var travel = 0f
+                                        while (true) {
+                                            val ev = awaitPointerEvent()
+                                            if (ev.changes.any { it.isConsumed } || ev.changes.none { it.pressed }) break
+                                            val pan = ev.calculatePan()
+                                            val zoom = ev.calculateZoom()
+                                            if (!pastSlop) {
+                                                travel += pan.getDistance() + kotlin.math.abs(zoom - 1f) * 200f
+                                                if (ev.changes.size > 1 || travel > viewConfiguration.touchSlop) pastSlop = true else continue
+                                            }
+                                            cur = MainXf(
+                                                (cur.x + pan.x / w * 2f).coerceIn(-3f, 3f),
+                                                (cur.y - pan.y / h * 2f).coerceIn(-3f, 3f),
+                                                (cur.s * zoom).coerceIn(0.2f, 5f), cur.st,
+                                            )
+                                            moved = true
+                                            mainLive = cur
+                                            ev.changes.forEach { it.consume() }
+                                        }
+                                    }
+                                    if (moved) {
+                                        if (cur == curMain.value) mainLive = null
+                                        else vm.setMainTransform(cur.x, cur.y, cur.s, cur.st)
+                                    }
+                                }
+                            },
+                    )
+                    if (project.mainMoved) {
+                        Box(
+                            Modifier.align(Alignment.TopStart).padding(8.dp).clip(RoundedCornerShape(50))
+                                .background(Color(0xAA000000)).clickable { vm.resetMainTransform() }
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                        ) { Text(tr("Reset video"), color = Color.White, fontSize = 11.sp) }
+                    }
                     OverlayLayer(
                         project, controller, isPlaying, ui.selectedOverlay,
                         onSelect = { id -> vm.focusOverlay(id) },
@@ -872,4 +998,25 @@ private fun OverlayLayer(
             }
         }
     }
+}
+
+/** Posisi/ukuran sementara video utama saat diubah. */
+private data class MainXf(val x: Float, val y: Float, val s: Float, val st: Float)
+
+/** Titik pegangan video utama (sudut + tengah sisi), ditahan agar tetap terlihat di dalam frame. */
+private fun mainGripPoints(cx: Float, cy: Float, bw: Float, bh: Float, ins: Float, w: Float, h: Float): List<Pair<Grip, Offset>> {
+    fun px(v: Float) = v.coerceIn(ins, w - ins)
+    fun py(v: Float) = v.coerceIn(ins, h - ins)
+    val l = px(cx - bw / 2f + ins)
+    val r = px(cx + bw / 2f - ins)
+    val t = py(cy - bh / 2f + ins)
+    val b = py(cy + bh / 2f - ins)
+    val mx = px(cx)
+    val my = py(cy)
+    return listOf(
+        Grip.CORNER to Offset(l, t), Grip.CORNER to Offset(r, t),
+        Grip.CORNER to Offset(l, b), Grip.CORNER to Offset(r, b),
+        Grip.LEFT to Offset(l, my), Grip.RIGHT to Offset(r, my),
+        Grip.TOP to Offset(mx, t), Grip.BOTTOM to Offset(mx, b),
+    )
 }

@@ -146,6 +146,7 @@ class ExportEngine(private val context: Context) {
         val videoEffects = mutableListOf<Effect>()
         if (!overlayMode) videoEffects += EffectsFactory.styleEffects(p)
         videoEffects += Presentation.createForWidthAndHeight(w, h, Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP)
+        if (!overlayMode) videoEffects += EffectsFactory.mainTransform(p)
         videoEffects += EffectsFactory.postEffects(p, min(w, h))
 
         val overlays = mutableListOf<TextureOverlay>()
@@ -180,7 +181,8 @@ class ExportEngine(private val context: Context) {
     /** Gaya + ukuran akhir untuk klip utama saat ada overlay (digambar sebelum ditumpuk dengan overlay). */
     private fun fitEffects(p: Project, fit: Pair<Int, Int>?): List<Effect> =
         if (fit == null) emptyList() else EffectsFactory.styleEffects(p) +
-            Presentation.createForWidthAndHeight(fit.first, fit.second, Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP)
+            Presentation.createForWidthAndHeight(fit.first, fit.second, Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP) +
+            EffectsFactory.mainTransform(p)
 
     private fun editedItem(p: Project, clip: Clip, index: Int, last: Int, fit: Pair<Int, Int>? = null): EditedMediaItem {
         if (clip.isImage) {

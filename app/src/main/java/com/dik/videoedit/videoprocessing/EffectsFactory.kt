@@ -106,6 +106,15 @@ object EffectsFactory {
             emptyList()
         }
 
+    /** Skala + geser video utama (setelah dipas ke frame). Kosong bila belum diubah. */
+    fun mainTransform(p: Project): List<Effect> =
+        if (!p.mainMoved) emptyList() else listOf(MatrixTransformation {
+            Matrix().apply {
+                setScale(p.mainScale, p.mainScale * p.mainStretch)
+                postTranslate(p.mainX, p.mainY)
+            }
+        })
+
     fun previewEffects(p: Project): List<Effect> {
         val first = p.clips.firstOrNull()
         val shortSide = if (first != null) min(first.width, first.height) else 720
