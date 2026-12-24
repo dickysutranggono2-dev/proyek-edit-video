@@ -101,7 +101,36 @@ class PreviewController(private val context: Context) {
      */
     private fun applyEffects(p: Project) {
         effectSignature = effectKey(p)
+        effectsBroken = false
         player.setVideoEffects(EffectsFactory.previewEffects(p))
+        if (player.mediaItemCount > 0) {
+            reloadItems(p)
+            scheduleWatchdog()
+        }
+    }
+
+    /** Efek terakhir gagal diproses: preview jalan tanpa efek sampai efeknya diubah lagi. */
+    private var effectsBroken = false
+
+    private val watchdogRunnable = Runnable {
+        // Setelah ganti efek pemutar kadang macet (tidak pernah siap). Jangan biarkan macet:
+        // putar tanpa efek di preview (hasil export tetap memakai efek).
+        val st = player.playbackState
+        if (player.mediaItemCount > 0 && st != Player.STATE_READY && st != Player.STATE_ENDED && !effectsBroken) {
+            fallbackWithoutEffects()
+        }
+    }
+
+    private fun scheduleWatchdog() {
+        handler.removeCallbacks(watchdogRunnable)
+        handler.postDelayed(watchdogRunnable, 3000L)
+    }
+
+    private fun fallbackWithoutEffects() {
+        val p = latest ?: return
+        effectsBroken = true
+        effectSignature = effectKey(p)
+        player.setVideoEffects(emptyList())
         if (player.mediaItemCount > 0) reloadItems(p)
     }
 
@@ -109,11 +138,8 @@ class PreviewController(private val context: Context) {
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 // Bila efek tidak bisa diproses, tetap putar videonya tanpa efek daripada macet.
-                latest?.let { p ->
-                    player.setVideoEffects(emptyList())
-                    effectSignature = null
-                    if (player.mediaItemCount > 0) reloadItems(p)
-                }
+                // Hanya sekali per perubahan efek, supaya tidak berputar terus (pemutar jadi macet).
+                if (!effectsBroken) fallbackWithoutEffects()
             }
         })
     }
@@ -126,7 +152,7 @@ class PreviewController(private val context: Context) {
         val fx = effectKey(p)
         if (effectSignature == null) {
             // Wajib dipanggil sebelum prepare() pertama.
-            player.setVideoEffects(EffectsFactory.previewEffects(p))
+            player.setVideoEffects(if (effectsBroken) emptyList() else EffectsFactory.previewEffects(p))
             effectSignature = fx
         } else if (fx != effectSignature) {
             // Tunda sebentar: slider penyesuaian mengubah efek berkali-kali saat digeser.
@@ -341,7 +367,14 @@ class PreviewController(private val context: Context) {
         if (player.isPlaying) {
             player.pause()
         } else {
-            if (player.playbackState == Player.STATE_ENDED) player.seekTo(0, 0L)
+            when (player.playbackState) {
+                Player.STATE_ENDED -> player.seekTo(0, 0L)
+                // Pemutar berhenti karena error / belum disiapkan: siapkan ulang supaya play bekerja.
+                Player.STATE_IDLE -> {
+                    if (player.mediaItemCount == 0) latest?.let { reloadItems(it) } else player.prepare()
+                }
+                else -> {}
+            }
             player.play()
         }
     }
@@ -354,6 +387,7 @@ class PreviewController(private val context: Context) {
 
     fun release() {
         handler.removeCallbacks(applyEffectsRunnable)
+        handler.removeCallbacks(watchdogRunnable)
         player.release()
         audioPlayers.values.forEach { it.player.release() }
         audioPlayers.clear()
