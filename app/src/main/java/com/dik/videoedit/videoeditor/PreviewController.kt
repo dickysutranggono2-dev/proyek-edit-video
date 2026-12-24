@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.TextureView
 import androidx.media3.common.C
+import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -81,17 +82,31 @@ class PreviewController(private val context: Context) {
     }
 
     /** Memuat ulang playlist dengan mempertahankan klip dan posisi saat ini. */
-    private fun reloadItems(p: Project) {
+    private fun reloadItems(p: Project, atIndex: Int? = null, atPos: Long? = null) {
         val items = mediaItems(p)
         if (items.isEmpty()) {
             player.clearMediaItems()
             return
         }
-        val index = player.currentMediaItemIndex.coerceIn(0, items.size - 1)
+        val index = (atIndex ?: player.currentMediaItemIndex).coerceIn(0, items.size - 1)
         val maxPos = ((p.clips.getOrNull(index)?.trimmedMs ?: 1L) - 1).coerceAtLeast(0L)
-        val pos = player.currentPosition.coerceIn(0L, maxPos)
+        val pos = (atPos ?: player.currentPosition).coerceIn(0L, maxPos)
         player.setMediaItems(items, index, pos)
         player.prepare()
+    }
+
+    /**
+     * Ganti daftar efek dengan bersih: hentikan pemutar dan kosongkan playlist dulu, baru pasang efek dan
+     * muat ulang. Mengganti efek saat pemutar masih punya klip membuat jalur efeknya kadang rusak (layar hitam, macet).
+     */
+    private fun swapEffects(p: Project, effects: List<Effect>) {
+        val index = player.currentMediaItemIndex
+        val pos = player.currentPosition
+        player.stop()
+        player.clearMediaItems()
+        player.setVideoEffects(effects)
+        renderedFrame = false
+        if (p.clips.isNotEmpty()) reloadItems(p, index, pos)
     }
 
     /**
@@ -102,12 +117,12 @@ class PreviewController(private val context: Context) {
     private fun applyEffects(p: Project) {
         effectSignature = effectKey(p)
         effectsBroken = false
-        player.setVideoEffects(EffectsFactory.previewEffects(p))
-        if (player.mediaItemCount > 0) {
-            reloadItems(p)
-            scheduleWatchdog()
-        }
+        swapEffects(p, EffectsFactory.previewEffects(p))
+        if (p.clips.isNotEmpty()) scheduleWatchdog()
     }
+
+    /** Sudah ada bingkai video yang tergambar sejak efek terakhir dipasang. */
+    private var renderedFrame = true
 
     /** Efek terakhir gagal diproses: preview jalan tanpa efek sampai efeknya diubah lagi. */
     private var effectsBroken = false
@@ -115,27 +130,27 @@ class PreviewController(private val context: Context) {
     private val watchdogRunnable = Runnable {
         // Setelah ganti efek pemutar kadang macet (tidak pernah siap). Jangan biarkan macet:
         // putar tanpa efek di preview (hasil export tetap memakai efek).
-        val st = player.playbackState
-        if (player.mediaItemCount > 0 && st != Player.STATE_READY && st != Player.STATE_ENDED && !effectsBroken) {
-            fallbackWithoutEffects()
-        }
+        if (player.mediaItemCount > 0 && !renderedFrame && !effectsBroken) fallbackWithoutEffects()
     }
 
     private fun scheduleWatchdog() {
         handler.removeCallbacks(watchdogRunnable)
-        handler.postDelayed(watchdogRunnable, 3000L)
+        handler.postDelayed(watchdogRunnable, 3500L)
     }
 
     private fun fallbackWithoutEffects() {
         val p = latest ?: return
         effectsBroken = true
         effectSignature = effectKey(p)
-        player.setVideoEffects(emptyList())
-        if (player.mediaItemCount > 0) reloadItems(p)
+        swapEffects(p, emptyList())
     }
 
     init {
         player.addListener(object : Player.Listener {
+            override fun onRenderedFirstFrame() {
+                renderedFrame = true
+            }
+
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 // Bila efek tidak bisa diproses, tetap putar videonya tanpa efek daripada macet.
                 // Hanya sekali per perubahan efek, supaya tidak berputar terus (pemutar jadi macet).
